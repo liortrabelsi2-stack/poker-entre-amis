@@ -784,7 +784,18 @@ async function share(){
 $('shareBtn').onclick=share;
 $('accBtn').onclick=openAccounts;
 $('logBtn').onclick=()=>dialog(`<h3>Historique</h3><ol class="log">${(st?.log||[]).slice().reverse().map(l=>`<li>${esc(l)}</li>`).join('')||'<li>Rien pour l\'instant.</li>'}</ol>`,[{label:'Fermer',cls:'gold'}]);
-$('leaveBtn').onclick=()=>dialog('<h3>Quitter la table ?</h3><p>Si une main est en cours, tu te couches et tes jetons restent perdus pour cette partie.</p>',[{label:'Rester',cls:'gold'},{label:'Quitter',cls:'fold',fn:async()=>{try{await api('leave')}catch(e){}forget();goHome()}}]);
+$('leaveBtn').onclick=()=>{
+  const p=st&&me?st.seats[me.seat]:null;
+  const midHand=p&&st.status==='playing'&&!st.nextAt&&p.inHand&&!p.folded;
+  const lost=midHand?p.total:0;
+  dialog(`<h3>Quitter la table ?</h3>
+    <p>${p?`Tu as <b style="color:var(--gold2)">${fmt(p.stack)} jetons</b>. `:''}Si tu reviens avec le même prénom, tu les retrouveras.</p>
+    ${midHand?`<p style="color:#ff9a8a">Une main est en cours : tu vas te coucher${lost?` et perdre les <b>${fmt(lost)}</b> jetons déjà misés`:''}.</p>`:''}`,
+    [{label:'Rester à la table',cls:'gold'},{label:'Oui, quitter',cls:'fold',fn:async()=>{try{await api('leave')}catch(e){}forget();goHome()}}]);
+  // évite un départ par double appui : le bouton Quitter s'active après un court instant
+  const q=$('dlgBtns').querySelector('[data-i="1"]');
+  if(q){q.disabled=true;setTimeout(()=>{q.disabled=false},1200)}
+};
 const soundBtn=$('soundBtn');
 const setSound=v=>{sound=v;store.set('poker:sound',v);soundBtn.setAttribute('aria-pressed',v);soundBtn.title=v?'Couper le son':'Activer le son'};
 setSound(sound);
