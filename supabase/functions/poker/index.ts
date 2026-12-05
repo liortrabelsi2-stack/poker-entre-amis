@@ -391,9 +391,21 @@ async function handle(b: Any) {
     return await mutate(code, (s, sec) => {
       const i = s.seats.findIndex((p: Any) => !p);
       if (i < 0) throw new Oops("La table est complète.");
-      s.seats[i] = seatFor(s, name);
+      // Un joueur parti qui revient sous le même nom retrouve ses jetons (et sa ligne de comptes).
+      s.ledger ??= [];
+      const back = s.ledger.findIndex((l: Any, k: number) => l.out != null && l.name.toLowerCase() === name.toLowerCase() && !s.seats.some((p: Any) => p && !p.left && p.lid === k));
+      if (back >= 0) {
+        const l = s.ledger[back], chips = l.out;
+        s.seats[i] = { ...newSeat(l.name), lid: back, stack: chips > 0 ? chips : START };
+        if (chips <= 0) l.buys++;
+        l.out = null;
+        log(s, chips > 0 ? `${l.name} revient avec ses ${chips} jetons` : `${l.name} revient et se recave de ${START}`);
+      } else {
+        s.seats[i] = seatFor(s, name);
+        log(s, `${name} s'assoit`);
+      }
       sec.tokens[i] = token;
-      log(s, `${name} s'assoit${s.status === "playing" ? " (jouera à la prochaine main)" : ""}`);
+      if (s.status === "playing") s.log[s.log.length - 1] += " (jouera à la prochaine main)";
       return { token, seat: i };
     });
   }

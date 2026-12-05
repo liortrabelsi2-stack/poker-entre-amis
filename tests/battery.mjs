@@ -84,7 +84,7 @@ function refPayout(N, dealer, totals, contenders, scores) {
 // ================= TRAVAIL D'UN CŒUR =================
 async function worker({ suite, count, seed }) {
   const { engine: E, time, mem, dbStats, setConflictHook } = await import("./harness.mjs");
-  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, blindChanges: 0, ledgerChecks: 0, bluffs: 0, categories: new Array(9).fill(0) };
+  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, blindChanges: 0, ledgerChecks: 0, bluffs: 0, returns: 0, categories: new Array(9).fill(0) };
   const failures = [];
   const fail = (msg, ctx) => { if (failures.length < 6) failures.push({ msg, ...ctx }); return true; };
   const J = (x) => JSON.stringify(x);
@@ -371,7 +371,7 @@ async function worker({ suite, count, seed }) {
         if (st.status !== "playing") break;
         const holdBefore = holdings(st);
         const removedStacks = (a, b) => a.seats.reduce((t, p, i) => t + (p && !b.seats[i] ? p.stack : 0), 0);
-        let rebuys = 0;
+        let rebuys = 0, returned = 0;
         const roll = rng.next();
         if (st.nextAt) {
           // entre deux mains : recave éventuelle puis main suivante
@@ -403,7 +403,26 @@ async function worker({ suite, count, seed }) {
         } else if (roll < 0.145 && players.length > 2) {
           const k = rng.int(players.length); const p = players[k];
           const x = await call({ action: "leave", code, token: p.token });
-          if (!x.oops) { players.splice(k, 1); stats.leaves++; const y = await call({ action: "me", code, token: p.token }); if (!y.oops) fail("un joueur parti voit encore ses cartes", ctx()); }
+          if (!x.oops) {
+            players.splice(k, 1); stats.leaves++;
+            const y = await call({ action: "me", code, token: p.token }); if (!y.oops) fail("un joueur parti voit encore ses cartes", ctx());
+            // il revient parfois sous le même nom : il doit retrouver ses jetons, sans cave en plus
+            if (rng.chance(0.5)) {
+              const mid = getRow().state, lid = st.seats[p.seat].lid, led = mid.ledger[lid];
+              const chips = led.out, buys = led.buys;
+              const j = await call({ action: "join", code, name: st.seats[p.seat].name.toUpperCase() });
+              if (j.token) {
+                players.push({ token: j.token, seat: j.seat }); stats.returns++;
+                const a2 = getRow().state, q = a2.seats[j.seat];
+                if (q.lid !== lid) fail("le joueur revenu a une nouvelle ligne de comptes", ctx());
+                if (chips > 0 && (q.stack !== chips || a2.ledger[lid].buys !== buys)) fail("le joueur revenu n'a pas retrouvé ses jetons", ctx({ chips, got: q.stack }));
+                if (chips === 0 && (q.stack !== E.START || a2.ledger[lid].buys !== buys + 1)) fail("retour à zéro sans recave", ctx());
+                if (a2.ledger[lid].out !== null) fail("joueur revenu encore marqué parti", ctx());
+                rebuys += chips === 0 ? 1 : 0;
+                if (j.seat !== p.seat) returned += chips > 0 ? chips : 0; // même place : rien n'a été retiré, rien à rajouter
+              }
+            }
+          }
         } else if (roll < 0.17) {
           // deux téléphones qui jouent en même temps
           const cur = players.find((p) => p.seat === st.toAct);
@@ -434,7 +453,7 @@ async function worker({ suite, count, seed }) {
         const after = getRow()?.state;
         if (!after) break;
         // conservation des jetons (recaves ajoutées, joueurs partis retirés)
-        const exp = holdBefore + rebuys * E.START - removedStacks(st, after);
+        const exp = holdBefore + rebuys * E.START + returned - removedStacks(st, after);
         const got = holdings(after);
         if (got !== exp) fail("jetons créés ou perdus via le serveur", ctx({ got, exp, op: roll }));
         // comptes : jetons sur la table + jetons emportés par ceux partis = nombre de caves × 1 000

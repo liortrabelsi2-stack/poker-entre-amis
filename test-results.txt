@@ -1,12 +1,12 @@
 
-== Évaluation des mains — 8.1 s ==
+== Évaluation des mains — 7.8 s ==
 mains de 7 cartes comparées à la référence : 1 999 286 ; par catégorie (carte haute → quinte flush) : 245 539 / 663 499 / 439 959 / 101 373 / 67 738 / 142 451 / 261 075 / 75 297 / 2 355
 Aucune erreur.
 
-== Parties complètes (moteur) — 42.3 s ==
-games 150 000 · hands 547 006 · actions 3 013 622 · invalidTried 397 870 · showdowns 444 723 · sidePots 243 100 · splitPots 137 302 · allins 644 603 · foldWins 102 283 · blindChanges 55 523 · bluffs 33 039
+== Parties complètes (moteur) — 34.7 s ==
+games 150 000 · hands 547 559 · actions 3 015 836 · invalidTried 397 265 · showdowns 444 999 · sidePots 244 004 · splitPots 138 429 · allins 646 188 · foldWins 102 560 · blindChanges 55 385 · bluffs 33 343
 Aucune erreur.
 
-== Parties via le serveur — 23.4 s ==
-games 5 000 · hands 125 248 · timeouts 18 449 · leaves 3 546 · rebuys 55 596 · conflicts 41 674 · blindChanges 16 611 · ledgerChecks 738 244
+== Parties via le serveur — 28.4 s ==
+games 5 000 · hands 133 624 · timeouts 20 506 · leaves 4 999 · rebuys 63 749 · conflicts 45 132 · blindChanges 18 289 · ledgerChecks 816 944 · returns 1 879
 Aucune erreur.
