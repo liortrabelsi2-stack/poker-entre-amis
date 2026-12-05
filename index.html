@@ -204,6 +204,21 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 .lv{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px;margin:0 0 14px}
 .lv button{min-height:42px;border-radius:12px;border:1px solid var(--line2);background:rgba(0,0,0,.3);font-weight:700;font-size:13px;cursor:pointer;color:var(--ink)}
 .lv button[aria-pressed=true]{border-color:var(--gold);color:var(--gold2);background:rgba(216,180,106,.12)}
+.recap .tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:0 0 14px}
+.tile{position:relative;padding:12px 12px 11px;border-radius:16px;background:linear-gradient(160deg,rgba(216,180,106,.14),rgba(216,180,106,.03));border:1px solid rgba(216,180,106,.25);overflow:hidden}
+.tile .k{padding-right:26px;font-size:11px;letter-spacing:.12em;text-transform:uppercase;color:var(--gold);font-weight:600}
+.tile .v{font-family:"Bodoni Moda",serif;font-size:22px;line-height:1.1;margin:5px 0 3px;color:var(--ink)}
+.tile .w{font-size:13px;color:var(--mute)}.tile .w b{color:var(--ink)}
+.tile .e{position:absolute;right:10px;top:8px;font-size:20px;opacity:.9}
+.meta{display:flex;gap:14px;justify-content:center;color:var(--dim);font-size:13px;margin:-4px 0 14px}
+.rank{list-style:none;margin:0 0 14px;padding:0;display:grid;gap:6px;counter-reset:r}
+.rank li{display:grid;grid-template-columns:26px 1fr auto;align-items:center;gap:8px;padding:8px 12px;border-radius:12px;background:rgba(255,255,255,.03);font-size:14px;counter-increment:r}
+.rank li::before{content:counter(r);font-weight:800;color:var(--gold);text-align:center}
+.rank li:first-child{background:rgba(216,180,106,.1);border:1px solid rgba(216,180,106,.25)}
+.rank small{color:var(--dim)}
+#dlgBtns .btn{flex:1 1 0}#dlgBtns .btn.wa{flex:1 1 100%}
+.btn.wa{background:#25d366;color:#05230f;box-shadow:0 8px 22px rgba(37,211,102,.25)}
+.scroll{max-height:62vh;overflow:auto;margin:0 -6px 12px;padding:0 6px}
 .blinds{font-size:12px;color:var(--mute);margin-top:6px;text-align:center;white-space:nowrap}.blinds b{color:var(--gold2)}
 
 @media (max-width:860px){
@@ -521,7 +536,7 @@ function renderDock(){
     const caves=st.ledger?.[p.lid]?.buys;
     low=`<button class="btn gold wide" id="rebuy">Me recaver de 1 000 jetons${caves?`<small>ce sera ta cave n° ${caves+1}</small>`:''}</button>`;
   }else if(st.status==='finished'){
-    low=me.seat===st.host?`<button class="btn gold wide" id="startBtn">Rejouer une partie</button>`:`<div class="wait">En attente de l'hôte…</div>`;
+    low=`${me.seat===st.host?`<button class="btn gold wide" id="startBtn">Rejouer une partie</button>`:`<div class="wait">En attente de l'hôte…</div>`}<button class="btn line wide" id="recapBtn" style="margin-top:8px">🏆 Récap de la soirée</button>`;
   }else if(myTurn){
     const toCall=st.currentBet-p.bet,max=p.bet+p.stack;
     const minTo=Math.min(max,st.currentBet+st.minRaise);
@@ -554,6 +569,7 @@ function renderDock(){
     renderDock();
   });
   on('startBtn',()=>run('start'));
+  on('recapBtn',openRecap);
   on('aFold',()=>{if(st.currentBet-p.bet<=0){dialog('<h3>Se coucher ?</h3><p>Personne n\'a misé : tu peux parler gratuitement.</p>',[{label:'Parler',cls:'gold',fn:()=>play('check')},{label:'Me coucher',cls:'fold',fn:()=>play('fold')}]);return}play('fold')});
   on('aCall',()=>play('call'));
   on('aRaise',()=>{raiseOpen=true;raiseVal=0;renderDock()});
@@ -649,12 +665,76 @@ function openAccounts(){
   const blinds=host?`<h4>Blindes ${st.status==='playing'?'(à la prochaine main)':''}</h4><div class="lv">${levels.map(b=>`<button type="button" data-bb="${b}" aria-pressed="${b===cur}">${fmt(b/2)} / ${fmt(b)}</button>`).join('')}</div>`
     :`<h4>Blindes</h4><p>${fmt(st.sb??10)} / ${fmt(st.bb??20)}${st.nextBlinds?` · puis ${fmt(st.nextBlinds.sb)} / ${fmt(st.nextBlinds.bb)}`:''}. Seul l'hôte peut les changer.</p>`;
   dialog(`<h3>Comptes de la soirée</h3>
+    <button type="button" class="btn line wide" id="toRecap" style="margin:0 0 12px">🏆 Voir le récap de la soirée</button>
     <label class="tg"><span>Afficher en shekels <small style="color:var(--dim)">(1 jeton = 0,001 ₪)</small></span><input type="checkbox" id="shk" ${inShekel?'checked':''}></label>
     ${table}${payHtml}${blinds}`,[{label:'Fermer',cls:'gold'}],'wide');
   $('shk').onchange=e=>{inShekel=e.target.checked;store.set('poker:shekel',inShekel);openAccounts()};
+  $('toRecap').onclick=openRecap;
   document.querySelectorAll('.lv [data-bb]').forEach(b=>b.onclick=async()=>{
     try{await api('blinds',{bb:+b.dataset.bb});toast(st.status==='playing'?'Nouvelles blindes à la prochaine main.':'Blindes changées.');openAccounts()}catch(e){toast(e.message)}
   });
+}
+// ---------- récap de la soirée ----------
+function statName(k){
+  if(String(k).startsWith('n:'))return String(k).slice(2);
+  return st.ledger?.[+k]?.name??'?';
+}
+function topOf(obj){
+  // regroupe par nom (un joueur revenu compte une fois) et renvoie le meilleur
+  const m=new Map();
+  for(const [k,v] of Object.entries(obj||{})){const n=statName(k);m.set(n,(m.get(n)||0)+v)}
+  let best=null;for(const [n,v] of m)if(!best||v>best[1])best=[n,v];
+  return best;
+}
+function recapData(){
+  const S=st.stats||{},rows=accounts();
+  const mins=S.since?Math.max(1,Math.round((now()-S.since)/60000)):0;
+  const dur=mins>=60?`${Math.floor(mins/60)} h ${String(mins%60).padStart(2,'0')}`:`${mins} min`;
+  return {S,rows,dur,hands:st.hand||0,bluff:topOf(S.bluffs),wins:topOf(S.wins)};
+}
+const lc=t=>t?t.charAt(0).toLowerCase()+t.slice(1):'';
+function recapText(){
+  const {S,rows,dur,hands,bluff,wins}=recapData();
+  const f=n=>inShekel?nis(n):fmt(n)+' jetons';
+  const date=new Date().toLocaleDateString('fr-FR',{weekday:'long',day:'numeric',month:'long'});
+  const L=[`♠️♥️ *Soirée poker* ♦️♣️`,`${date} · ${hands} main${hands>1?'s':''} · ${dur}`,''];
+  L.push('*🏆 Classement*');
+  rows.forEach((r,i)=>L.push(`${['🥇','🥈','🥉'][i]||`${i+1}.`} ${r.name} : ${signed(r.net,f)}${r.buys>1?` (${r.buys-1} recave${r.buys>2?'s':''})`:''}`));
+  L.push('');
+  if(S.biggest)L.push(`💰 *Plus gros pot* : ${fmt(S.biggest.amount)} pour ${S.biggest.names.join(' et ')}${S.biggest.label?` (${lc(S.biggest.label)})`:''}`);
+  if(S.best)L.push(`👑 *Meilleure main* : ${lc(S.best.label)} de ${S.best.name}`);
+  L.push(bluff?`🎭 *Roi du bluff* : ${bluff[0]} (${bluff[1]} bluff${bluff[1]>1?'s':''} réussi${bluff[1]>1?'s':''})`:`🎭 *Roi du bluff* : personne n'a osé !`);
+  if(wins)L.push(`🔥 *Plus de coups gagnés* : ${wins[0]} (${wins[1]})`);
+  const reb=rows.filter(r=>r.buys>1).sort((a,b)=>b.buys-a.buys);
+  L.push(`🔁 *Recaves* : ${reb.length?reb.map(r=>`${r.name} ×${r.buys-1}`).join(', '):'aucune'}`);
+  if(inShekel){const pays=settle(rows);if(pays.length){L.push('','*💸 Qui paie qui*');pays.forEach(([a,b,m])=>L.push(`${a} → ${b} : ${m.toLocaleString('fr-FR',{minimumFractionDigits:2})} ₪`))}}
+  return L.join('\n');
+}
+function openRecap(){
+  if(!st)return;
+  const {S,rows,dur,hands,bluff,wins}=recapData();
+  const f=n=>inShekel?nis(n):fmt(n);
+  const tile=(e,k,v,w)=>`<div class="tile"><span class="e">${e}</span><div class="k">${k}</div><div class="v">${v}</div><div class="w">${w}</div></div>`;
+  const reb=rows.reduce((t,r)=>t+r.buys-1,0);
+  const html=`<h3>Récap de la soirée</h3>
+    <div class="meta"><span>${hands} main${hands>1?'s':''}</span><span>${dur}</span><span>${rows.length} joueur${rows.length>1?'s':''}</span></div>
+    <div class="scroll">
+    <div class="recap"><div class="tiles">
+      ${tile('💰','Plus gros pot',S.biggest?fmt(S.biggest.amount):'—',S.biggest?`<b>${esc(S.biggest.names.join(' et '))}</b>${S.biggest.label?' · '+esc(lc(S.biggest.label)):''}`:'pas encore joué')}
+      ${tile('👑','Meilleure main',S.best?esc(S.best.label):'—',S.best?`<b>${esc(S.best.name)}</b> · main n° ${S.best.hand}`:'aucun abattage')}
+      ${tile('🎭','Roi du bluff',bluff?esc(bluff[0]):'Personne',bluff?`<b>${bluff[1]}</b> bluff${bluff[1]>1?'s':''} réussi${bluff[1]>1?'s':''}`:'n\'a osé')}
+      ${tile('🔁','Recaves',reb,reb?esc(rows.filter(r=>r.buys>1).map(r=>`${r.name} ×${r.buys-1}`).join(', ')):'aucune')}
+    </div></div>
+    <h4>Classement</h4>
+    <ol class="rank">${rows.map(r=>`<li><span>${esc(r.name)} <small>${r.buys} cave${r.buys>1?'s':''}</small></span><b class="${r.net>0?'pos':r.net<0?'neg':''}" style="color:${r.net>0?'#8fe3a8':r.net<0?'#ff9a8a':'inherit'}">${signed(r.net,f)}</b></li>`).join('')||'<li><span>Pas encore de comptes</span><b></b></li>'}</ol>
+    ${wins?`<p style="font-size:13px;margin:0 0 4px">🔥 Plus de coups gagnés : <b style="color:var(--ink)">${esc(wins[0])}</b> (${wins[1]})</p>`:''}
+    <p style="font-size:12px;margin:0">Un bluff réussi = tout le monde s'est couché sur ta mise alors que tes cartes ne touchaient rien.</p>
+    </div>`;
+  dialog(html,[
+    {label:'Envoyer sur WhatsApp',cls:'wa',fn:()=>{const u='https://wa.me/?text='+encodeURIComponent(recapText());if(!window.open(u,'_blank'))location.href=u}},
+    {label:'Copier',cls:'line',fn:async()=>{try{await navigator.clipboard.writeText(recapText());toast('Récap copié.')}catch(e){toast('Copie impossible sur ce téléphone.')}}},
+    {label:'Fermer',cls:'line'}
+  ],'wide');
 }
 function updateTimers(){
   if(!st)return;

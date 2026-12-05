@@ -119,7 +119,8 @@ function newState(maxSeats: number) {
     status: "lobby", maxSeats, sb: SB, bb: BB, startStack: START, turnMs: TURN_MS, host: 0,
     seats: Array(maxSeats).fill(null), hand: 0, dealer: -1, board: [] as string[], street: null as string | null,
     toAct: -1, currentBet: 0, minRaise: BB, turnAt: 0, nextAt: 0, results: null as Any, log: [] as string[], now: 0, seq: 0,
-    nextBlinds: null as Any, ledger: [] as Any[],
+    nextBlinds: null as Any, ledger: [] as Any[], aggr: -1,
+    stats: { since: Date.now(), biggest: null as Any, best: null as Any, wins: {} as Any, bluffs: {} as Any },
   };
 }
 // Blindes possibles (petite = moitié de la grosse).
@@ -164,7 +165,7 @@ function startHand(s: Any, sec: Any) {
     log(s, `Nouvelles blindes : ${s.sb} / ${s.bb}`);
   }
   s.sb ??= SB; s.bb ??= BB;
-  s.status = "playing"; s.hand++;
+  s.status = "playing"; s.hand++; s.aggr = -1;
   for (const p of s.seats) if (p) Object.assign(p, { bet: 0, total: 0, folded: false, allin: false, acted: false, last: "", shown: null, inHand: p.stack > 0 });
   s.dealer = nextIdx(s, s.dealer, (i) => s.seats[i]?.inHand);
   const deck = shuffle();
@@ -195,7 +196,7 @@ function canRaise(s: Any, seat: number) {
 
 function progress(s: Any, sec: Any, from: number) {
   const alive = contenders(s);
-  if (alive.length === 1) return winAll(s, alive[0]);
+  if (alive.length === 1) return winAll(s, alive[0], sec);
   const n = nextIdx(s, from, (i) => needs(s, i));
   if (n !== -1) { s.toAct = n; s.turnAt = Date.now(); return; }
   // Fin du tour d'enchères
@@ -221,10 +222,37 @@ function endHand(s: Any) {
   for (const p of s.seats) if (p) p.bet = 0;
 }
 
-function winAll(s: Any, i: number) {
+// ---------- statistiques de la soirée ----------
+// Un « bluff » : le joueur a misé ou relancé en dernier, tout le monde s'est couché,
+// et sa main ne valait presque rien (ses cartes ne touchent pas le tableau).
+function isBluff(cards: string[], board: string[]) {
+  if (!cards || cards.length !== 2) return false;
+  const [a, b] = cards.map(rv);
+  if (a === b) return false;
+  if (board.length === 0) return Math.max(a, b) <= 11;
+  if (board.some((c) => rv(c) === a || rv(c) === b)) return false;
+  return best([...cards, ...board])[0] < 4;
+}
+function track(s: Any, sec: Any, pot: number, winners: number[], label: string | null, shown: [number, number[]][]) {
+  const st = (s.stats ??= { since: Date.now(), biggest: null, best: null, wins: {}, bluffs: {} });
+  const key = (i: number) => String(s.seats[i]?.lid ?? "n:" + s.seats[i]?.name);
+  for (const i of winners) st.wins[key(i)] = (st.wins[key(i)] ?? 0) + 1;
+  if (!st.biggest || pot > st.biggest.amount) st.biggest = { amount: pot, names: winners.map((i) => s.seats[i].name), hand: s.hand, label };
+  for (const [i, sc] of shown) {
+    if (!st.best || cmp(sc, st.best.score) > 0) st.best = { score: sc, name: s.seats[i].name, label: handName(sc), hand: s.hand };
+  }
+}
+function winAll(s: Any, i: number, sec?: Any) {
   const pot = potTotal(s);
   s.seats[i].stack += pot;
   s.results = [{ seat: i, amount: pot, hand: null }];
+  if (sec) {
+    track(s, sec, pot, [i], null, []);
+    if (s.aggr === i && isBluff(sec.hands?.[i], s.board)) {
+      const k = String(s.seats[i].lid ?? "n:" + s.seats[i].name);
+      s.stats.bluffs[k] = (s.stats.bluffs[k] ?? 0) + 1;
+    }
+  }
   log(s, `${s.seats[i].name} remporte ${pot} (tous les autres se sont couchés)`);
   endHand(s);
 }
@@ -262,6 +290,7 @@ function showdown(s: Any, sec: Any) {
     return { seat: i, amount: v, hand: handName(score[i]) };
   });
   for (const i of alive) s.seats[i].last = handName(score[i]);
+  track(s, sec, totals.reduce((a: number, b: number) => a + b, 0), s.results.map((r: Any) => r.seat), s.results.length ? handName(score[s.results[0].seat]) : null, alive.map((i) => [i, score[i]]));
   for (const r of s.results) log(s, `${s.seats[r.seat].name} gagne ${r.amount} avec ${r.hand.charAt(0).toLowerCase() + r.hand.slice(1)}`);
   endHand(s);
 }
@@ -289,7 +318,7 @@ function act(s: Any, sec: Any, seat: number, type: string, amount?: number) {
     const wasBet = s.currentBet === 0;
     post(s, seat, to - p.bet);
     if (inc >= s.minRaise) s.minRaise = inc;
-    s.currentBet = to;
+    s.currentBet = to; s.aggr = seat;
     for (const q of s.seats) if (q && q !== p) q.acted = false;
     p.last = p.allin ? `Tapis ${to}` : `${wasBet ? "Mise" : "Relance à"} ${to}`;
     log(s, `${p.name} ${p.allin ? "fait tapis" : wasBet ? "mise" : "relance à"} ${to}`);
@@ -435,7 +464,7 @@ async function handle(b: Any) {
           else {
             p.folded = true; p.last = "Couché";
             const alive = contenders(s);
-            if (alive.length === 1) winAll(s, alive[0]);
+            if (alive.length === 1) winAll(s, alive[0], sec);
           }
         }
         if (led) led.out = p.stack;

@@ -84,7 +84,7 @@ function refPayout(N, dealer, totals, contenders, scores) {
 // ================= TRAVAIL D'UN CŒUR =================
 async function worker({ suite, count, seed }) {
   const { engine: E, time, mem, dbStats, setConflictHook } = await import("./harness.mjs");
-  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, blindChanges: 0, ledgerChecks: 0, categories: new Array(9).fill(0) };
+  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, blindChanges: 0, ledgerChecks: 0, bluffs: 0, categories: new Array(9).fill(0) };
   const failures = [];
   const fail = (msg, ctx) => { if (failures.length < 6) failures.push({ msg, ...ctx }); return true; };
   const J = (x) => JSON.stringify(x);
@@ -144,6 +144,7 @@ async function worker({ suite, count, seed }) {
       let prevDealer = -1;
       const ctx = () => ({ seed: gseed, hand: s.hand, street: s.street });
       let stop = false;
+      const mine = { big: 0, best: null, wins: {}, bluffs: {} }; // statistiques recalculées à part
       for (let h = 0; h < 400 && !stop; h++) {
         const before = s.seats.map((p) => (p ? p.stack : 0));
         const live = before.map((x, i) => (s.seats[i] && x > 0 ? i : -1)).filter((i) => i >= 0);
@@ -291,6 +292,25 @@ async function worker({ suite, count, seed }) {
             if (new Set(totals.filter((t, i) => t > 0 && cont.includes(i))).size > 1) stats.sidePots++;
             if (Object.keys(ref.pay).length > 1) stats.splitPots++;
           }
+        }
+        // --- statistiques de la soirée, recalculées indépendamment ---
+        {
+          const key = (i) => "n:" + s.seats[i].name;
+          mine.big = Math.max(mine.big, potSum);
+          for (const r2 of s.results) mine.wins[key(r2.seat)] = (mine.wins[key(r2.seat)] ?? 0) + 1;
+          if (cont.length > 1) for (const i of cont) { const sc = E.best([...sec.hands[i], ...s.board]); if (!mine.best || E.cmp(sc, mine.best) > 0) mine.best = sc; }
+          if (cont.length === 1 && s.aggr === cont[0]) {
+            const [a, b] = sec.hands[cont[0]].map((c) => "23456789TJQKA".indexOf(c[0]) + 2);
+            const touch = s.board.some((c) => "23456789TJQKA".indexOf(c[0]) + 2 === a || "23456789TJQKA".indexOf(c[0]) + 2 === b);
+            const weak = a !== b && (s.board.length === 0 ? Math.max(a, b) <= 11 : !touch && E.best([...sec.hands[cont[0]], ...s.board])[0] < 4);
+            if (weak) { mine.bluffs[key(cont[0])] = (mine.bluffs[key(cont[0])] ?? 0) + 1; stats.bluffs++; }
+          }
+          const st2 = s.stats;
+          if (!st2 || st2.biggest?.amount !== mine.big) fail("plus gros pot faux", { ...ctx(), got: st2?.biggest?.amount, exp: mine.big });
+          if (J(st2?.best?.score ?? null) !== J(mine.best)) fail("meilleure main fausse", ctx());
+          if (J(Object.entries(st2?.wins ?? {}).sort()) !== J(Object.entries(mine.wins).sort())) fail("victoires mal comptées", ctx());
+          if (J(Object.entries(st2?.bluffs ?? {}).sort()) !== J(Object.entries(mine.bluffs).sort())) fail("bluffs mal comptés", ctx());
+          if (st2?.best && st2.best.label !== E.handName(st2.best.score)) fail("nom de la meilleure main faux", ctx());
         }
         for (const p of s.seats) if (p && !p.inHand && p.stack > 0 && live.includes(s.seats.indexOf(p))) fail("joueur sorti avec des jetons", ctx());
         s.nextAt = 1; // la prochaine main démarre tout de suite

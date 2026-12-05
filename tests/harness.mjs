@@ -9,7 +9,7 @@ const src = fs.readFileSync(path.join(here, "../supabase/functions/poker/index.t
 const IMPORT = 'import { createClient } from "npm:@supabase/supabase-js@2";';
 if (!src.includes(IMPORT)) throw new Error("ligne d'import introuvable dans le serveur");
 const body = src.replace(IMPORT, 'const createClient = (globalThis as any).__mockCreateClient;') +
-  "\nexport { BB_LEVELS, seatFor, canRaise, newState, newSeat, startHand, act, needs, progress, best, eval5, cmp, handName, describe, handle, contenders, potTotal, Oops, START, SB, BB, TURN_MS, PAUSE_MS };\n";
+  "\nexport { isBluff, BB_LEVELS, seatFor, canRaise, newState, newSeat, startHand, act, needs, progress, best, eval5, cmp, handName, describe, handle, contenders, potTotal, Oops, START, SB, BB, TURN_MS, PAUSE_MS };\n";
 const out = path.join(here, `.engine-${process.pid}-${Math.random().toString(36).slice(2)}.ts`);
 
 // ----- horloge -----
