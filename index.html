@@ -146,6 +146,9 @@ button:focus-visible{outline:2px solid var(--gold2);outline-offset:3px}
 .mine .best{font-family:"Bodoni Moda",serif;font-size:clamp(20px,4.6vw,26px);line-height:1.1;font-weight:500}
 .mine .sub{color:var(--mute);font-size:14px;display:flex;flex-wrap:wrap;gap:4px 12px}
 .mine .sub b{color:var(--gold2)}
+.accpill{justify-self:start;white-space:nowrap;margin-top:6px;display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:4px 14px 4px 5px;border-radius:999px;border:1px solid var(--gold);background:rgba(216,180,106,.12);color:var(--gold2);font:inherit;font-size:14px;font-weight:700;cursor:pointer}
+.accpill .cur{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:linear-gradient(180deg,var(--gold2),var(--gold));color:#2a1906;font-size:15px}
+.accpill small{font-weight:600;font-size:13px}
 .acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .acts .btn{min-height:56px;font-size:16px;padding:0 6px;flex-direction:column;gap:0;line-height:1.1}
 .acts .btn small,#rebuy small{font-size:12px;font-weight:600;opacity:.75}
@@ -529,7 +532,7 @@ function renderDock(){
   const holding=p.inHand&&mine.cards.length;
   const mineHtml=`<div class="mine"><div class="cards">${holding?mine.cards.map(c=>card(c,'xl')).join(''):card(null,'xl')+card(null,'xl')}</div>
     <div class="info"><div class="best">${p.inHand&&!p.folded&&mine.best?esc(mine.best):p.folded?'Tu t\'es couché':p.inHand?'…':'Tu joueras à la prochaine main'}</div>
-    <div class="sub"><span>Tapis <b class="tab">${fmt(p.stack)}</b></span>${st.status==='playing'?`<span>Main n° ${st.hand}</span>`:''}${p.bet?`<span>Misé <b class="tab">${fmt(p.bet)}</b></span>`:''}</div></div></div>`;
+    <div class="sub"><span>Tapis <b class="tab">${fmt(p.stack)}</b></span>${st.status==='playing'?`<span>Main n° ${st.hand}</span>`:''}${p.bet?`<span>Misé <b class="tab">${fmt(p.bet)}</b></span>`:''}</div>${accPill(p)}</div></div>`;
   let low='';
   const myTurn=st.status==='playing'&&st.toAct===me.seat&&!st.nextAt;
   if(p.stack===0&&!(st.status==='playing'&&p.inHand&&!st.nextAt)){
@@ -570,6 +573,7 @@ function renderDock(){
   });
   on('startBtn',()=>run('start'));
   on('recapBtn',openRecap);
+  on('accPill',()=>{inShekel=true;store.set('poker:shekel',true);openAccounts()});
   on('aFold',()=>{if(st.currentBet-p.bet<=0){dialog('<h3>Se coucher ?</h3><p>Personne n\'a misé : tu peux parler gratuitement.</p>',[{label:'Parler',cls:'gold',fn:()=>play('check')},{label:'Me coucher',cls:'fold',fn:()=>play('fold')}]);return}play('fold')});
   on('aCall',()=>play('call'));
   on('aRaise',()=>{raiseOpen=true;raiseVal=0;renderDock()});
@@ -612,6 +616,13 @@ function firePre(){
   toast(action==='fold'?'Couché automatiquement':action==='check'?'Parole automatique':'Suivi automatiquement');
   play(action);
   return true;
+}
+function accPill(p){
+  const l=st.ledger?.[p.lid];
+  if(!l)return '';
+  const net=p.stack+(st.status==='playing'&&!st.nextAt?p.total:0)-l.buys*1000;
+  const col=net>0?'#8fe3a8':net<0?'#ff9a8a':'inherit';
+  return `<button type="button" class="accpill" id="accPill"><span class="cur">₪</span>Comptes <small class="tab" style="color:${col}">${signed(net,nis)}</small></button>`;
 }
 function blindsLine(){
   const sb=st.sb??10,bb=st.bb??20;
