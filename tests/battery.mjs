@@ -84,7 +84,7 @@ function refPayout(N, dealer, totals, contenders, scores) {
 // ================= TRAVAIL D'UN CŒUR =================
 async function worker({ suite, count, seed }) {
   const { engine: E, time, mem, dbStats, setConflictHook } = await import("./harness.mjs");
-  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, blindChanges: 0, ledgerChecks: 0, bluffs: 0, returns: 0, reasons: 0, autoResumes: 0, categories: new Array(9).fill(0) };
+  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, blindChanges: 0, ledgerChecks: 0, bluffs: 0, returns: 0, reasons: 0, autoResumes: 0, gives: 0, categories: new Array(9).fill(0) };
   const failures = [];
   const fail = (msg, ctx) => { if (failures.length < 6) failures.push({ msg, ...ctx }); return true; };
   const J = (x) => JSON.stringify(x);
@@ -392,7 +392,8 @@ async function worker({ suite, count, seed }) {
         if (st.status !== "playing") break;
         const holdBefore = holdings(st);
         const removedStacks = (a, b) => a.seats.reduce((t, p, i) => t + (p && !b.seats[i] ? p.stack : 0), 0);
-        let rebuys = 0, returned = 0;
+        let rebuys = 0, returned = 0, queuedAmt = 0;
+        const pendSum = (x) => Object.values(x?.pending ?? {}).reduce((t, v) => t + v, 0);
         const roll = rng.next();
         if (st.nextAt) {
           // entre deux mains : recave éventuelle puis main suivante
@@ -400,6 +401,25 @@ async function worker({ suite, count, seed }) {
           if (rng.chance(0.2)) { const t = await call({ action: "tick", code }); if (getRow().state.hand !== st.hand) fail("main relancée trop tôt", ctx()); }
           time.advance(E.PAUSE_MS + 1);
           await call({ action: "tick", code });
+        } else if (roll < 0.045 && roll >= 0.03) {
+          // l'hôte ajoute des caves (un invité ne peut pas)
+          const host = players.find((p) => p.seat === st.host), guest = players.find((p) => p.seat !== st.host);
+          const target = players[rng.int(players.length)];
+          if (guest) { const y = await call({ action: "give", code, token: guest.token, seat: target.seat, caves: 2 }); if (!y.oops) fail("un invité a ajouté des jetons", ctx()); }
+          if (host) {
+            if (!(await call({ action: "give", code, token: host.token, seat: target.seat, caves: 0 })).oops) fail("0 cave acceptée", ctx());
+            const caves = 1 + rng.int(20);
+            const tq = st.seats[target.seat];
+            const y = await call({ action: "give", code, token: host.token, seat: target.seat, caves });
+            if (y.oops) fail("ajout de jetons refusé : " + y.oops, ctx());
+            else {
+              stats.gives++;
+              const a2 = getRow().state;
+              const queued = st.status === "playing" && !st.nextAt && tq.inHand && !tq.folded && tq.allin;
+              if (queued) { queuedAmt += caves * E.START; if ((a2.pending?.[target.seat] ?? 0) < caves * E.START) fail("jetons en attente absents", ctx()); }
+              else { rebuys += caves; if (a2.seats[target.seat].stack !== tq.stack + caves * E.START && a2.status === st.status) fail("jetons pas ajoutés", ctx()); }
+            }
+          }
         } else if (roll < 0.03) {
           // l'hôte change les blindes (un invité ne peut pas)
           const bbNew = rng.chance(0.1) ? 30 : rng.pick(E.BB_LEVELS);
@@ -474,7 +494,10 @@ async function worker({ suite, count, seed }) {
         const after = getRow()?.state;
         if (!after) break;
         // conservation des jetons (recaves ajoutées, joueurs partis retirés)
-        const exp = holdBefore + rebuys * E.START + returned - removedStacks(st, after);
+        // jetons en attente (joueur à tapis) : comptés quand ils arrivent sur la table ;
+        // ceux d'un joueur parti partent avec lui dans les comptes
+        const leftPend = Object.keys(st.pending ?? {}).filter((k) => !after.pending?.[k] && st.seats[k] && (!after.seats[k] || after.seats[k].left || after.seats[k].lid !== st.seats[k].lid)).reduce((t, k) => t + st.pending[k], 0);
+        const exp = holdBefore + rebuys * E.START + returned - removedStacks(st, after) + (pendSum(st) - pendSum(after)) + queuedAmt - leftPend;
         const got = holdings(after);
         if (got !== exp) fail("jetons créés ou perdus via le serveur", ctx({ got, exp, op: roll }));
         // comptes : jetons sur la table + jetons emportés par ceux partis = nombre de caves × 1 000
@@ -482,7 +505,7 @@ async function worker({ suite, count, seed }) {
           const led = after.ledger || [];
           const onTable = after.seats.reduce((t, p) => t + (p && !p.left ? p.stack + (after.status === "playing" && !after.nextAt ? p.total : 0) : 0), 0);
           const leftWithPot = after.seats.reduce((t, p) => t + (p && p.left && after.status === "playing" && !after.nextAt ? p.total : 0), 0);
-          const outs = led.reduce((t, l) => t + (l.out ?? 0), 0);
+          const outs = led.reduce((t, l) => t + (l.out ?? 0), 0) + Object.values(after.pending ?? {}).reduce((t, v) => t + v, 0);
           const bought = led.reduce((t, l) => t + l.buys, 0) * E.START;
           if (onTable + leftWithPot + outs !== bought) fail("comptes faux", ctx({ onTable, leftWithPot, outs, bought }));
           after.seats.forEach((p) => { if (p && !p.left && led[p.lid]?.out != null) fail("joueur assis marqué parti dans les comptes", ctx()); });

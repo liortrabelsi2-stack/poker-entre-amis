@@ -234,6 +234,12 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 #dlgBtns .btn{flex:1 1 0}#dlgBtns .btn.wa{flex:1 1 100%}
 .btn.wa{background:#25d366;color:#05230f;box-shadow:0 8px 22px rgba(37,211,102,.25)}
 .scroll{max-height:62vh;overflow:auto;margin:0 -6px 12px;padding:0 6px}
+.give{display:grid;gap:8px;margin:0 0 14px}
+.give select{min-height:46px;font-size:16px;padding:10px 14px}
+.gq{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.gq button{min-height:40px;border-radius:12px;border:1px solid var(--line2);background:rgba(0,0,0,.3);font-weight:700;font-size:14px;cursor:pointer;color:var(--ink);font-variant-numeric:tabular-nums}
+.gq button[aria-pressed=true]{border-color:var(--gold);color:var(--gold2);background:rgba(216,180,106,.12)}
+#gGo{flex-direction:column;gap:0;line-height:1.15;min-height:52px}#gGo small{font-size:12px;opacity:.75;font-weight:600}
 .blinds{font-size:12px;color:var(--mute);margin-top:6px;text-align:center;white-space:nowrap}.blinds b{color:var(--gold2)}
 
 @media (max-width:860px){
@@ -738,7 +744,7 @@ function coachHtml(p){
 function accPill(p){
   const l=st.ledger?.[p.lid];
   if(!l)return '';
-  const net=p.stack+(st.status==='playing'&&!st.nextAt?p.total:0)-l.buys*1000;
+  const net=p.stack+(st.status==='playing'&&!st.nextAt?p.total:0)+(st.pending?.[me.seat]||0)-l.buys*1000;
   const col=net>0?'#8fe3a8':net<0?'#ff9a8a':'inherit';
   return `<button type="button" class="accpill" id="accPill"><span class="cur">₪</span><span class="lbl">Comptes </span><small class="tab" style="color:${col}">${signed(net,nis)}</small></button>`;
 }
@@ -767,14 +773,15 @@ function blindsLine(){
 // ---------- comptes de la soirée ----------
 const SHEKEL=0.001; // 1 jeton = 0,001 ₪, donc une cave de 1 000 jetons = 1 ₪
 let inShekel=!!store.get('poker:shekel');
+let giveSeat=null,giveCaves=1;
 const nis=n=>(n*SHEKEL).toLocaleString('fr-FR',{minimumFractionDigits:2,maximumFractionDigits:2})+' ₪';
 const signed=(n,f)=>(n>0?'+':n<0?'−':'')+f(Math.abs(n));
 function accounts(){
   const led=st.ledger||[];
   const live=st.status==='playing'&&!st.nextAt;
   const rows=led.map((l,i)=>{
-    const seat=st.seats.find(p=>p&&p.lid===i&&!p.left);
-    const chips=seat?seat.stack+(live?seat.total:0):(l.out??0);
+    const si=st.seats.findIndex(p=>p&&p.lid===i&&!p.left),seat=st.seats[si];
+    const chips=seat?seat.stack+(live?seat.total:0)+(st.pending?.[si]||0):(l.out??0);
     return {name:l.name,buys:l.buys,chips,net:chips-l.buys*1000,here:!!seat};
   });
   // joueurs revenus sous le même nom : une seule ligne
@@ -811,10 +818,28 @@ function openAccounts(){
   const cur=st.nextBlinds?.bb??st.bb??20;
   const blinds=host?`<h4>Blindes ${st.status==='playing'?'(à la prochaine main)':''}</h4><div class="lv">${levels.map(b=>`<button type="button" data-bb="${b}" aria-pressed="${b===cur}">${fmt(b/2)} / ${fmt(b)}</button>`).join('')}</div>`
     :`<h4>Blindes</h4><p>${fmt(st.sb??10)} / ${fmt(st.bb??20)}${st.nextBlinds?` · puis ${fmt(st.nextBlinds.sb)} / ${fmt(st.nextBlinds.bb)}`:''}. Seul l'hôte peut les changer.</p>`;
+  const seated=st.seats.map((q,i)=>q&&!q.left?[i,q]:null).filter(Boolean);
+  const give=host?`<h4>Ajouter des jetons</h4>
+    <div class="give">
+      <select id="gSeat" aria-label="Joueur">${seated.map(([i,q])=>`<option value="${i}">${esc(q.name)}${i===me.seat?' (toi)':''}</option>`).join('')}</select>
+      <div class="gq">${[1,2,5,10,20,50].map(c=>`<button type="button" data-c="${c}" aria-pressed="${c===giveCaves}">${fmt(c*1000)}</button>`).join('')}</div>
+      <button type="button" class="btn gold wide" id="gGo">Ajouter ${fmt(giveCaves*1000)} jetons <small>(${giveCaves} cave${giveCaves>1?'s':''} · ${nis(giveCaves*1000)})</small></button>
+    </div>`:'';
   dialog(`<h3>Comptes de la soirée</h3>
     <button type="button" class="btn line wide" id="toRecap" style="margin:0 0 12px">🏆 Voir le récap de la soirée</button>
     <label class="tg"><span>Afficher en shekels <small style="color:var(--dim)">(1 jeton = 0,001 ₪)</small></span><input type="checkbox" id="shk" ${inShekel?'checked':''}></label>
-    ${table}${payHtml}${blinds}`,[{label:'Fermer',cls:'gold'}],'wide');
+    ${table}${payHtml}${give}${blinds}`,[{label:'Fermer',cls:'gold'}],'wide');
+  if(host){
+    if(giveSeat!=null&&$('gSeat').querySelector(`option[value="${giveSeat}"]`))$('gSeat').value=giveSeat;
+    $('gSeat').onchange=e=>{giveSeat=+e.target.value};
+    document.querySelectorAll('.gq [data-c]').forEach(b=>b.onclick=()=>{giveSeat=+$('gSeat').value;giveCaves=+b.dataset.c;openAccounts()});
+    $('gGo').onclick=async()=>{
+      const t=+$('gSeat').value,name=st.seats[t]?.name;
+      $('gGo').disabled=true;
+      try{await api('give',{seat:t,caves:giveCaves});giveSeat=t;toast(`${name} reçoit ${fmt(giveCaves*1000)} jetons.`);openAccounts()}
+      catch(e){toast(e.message);$('gGo').disabled=false}
+    };
+  }
   $('shk').onchange=e=>{inShekel=e.target.checked;store.set('poker:shekel',inShekel);openAccounts()};
   $('toRecap').onclick=openRecap;
   document.querySelectorAll('.lv [data-bb]').forEach(b=>b.onclick=async()=>{

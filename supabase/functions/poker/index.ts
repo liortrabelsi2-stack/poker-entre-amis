@@ -150,6 +150,13 @@ function fixHost(s: Any) {
 }
 
 function startHand(s: Any, sec: Any) {
+  // jetons ajoutés par l'hôte pendant que le joueur était à tapis
+  for (const [k, v] of Object.entries(s.pending ?? {})) {
+    const q = s.seats[Number(k)];
+    if (q && !q.left) q.stack += v as number;
+    else if (q?.left && s.ledger?.[q.lid]) s.ledger[q.lid].out = (s.ledger[q.lid].out ?? 0) + (v as number);
+  }
+  s.pending = {};
   s.seats = s.seats.map((p: Any) => (p && p.left ? null : p));
   fixHost(s);
   const live = s.seats.map((p: Any, i: number) => (p && p.stack > 0 ? i : -1)).filter((i: number) => i >= 0);
@@ -480,6 +487,28 @@ async function handle(b: Any) {
         log(s, `${p.name} se recave de ${START}`);
         autoResume(s, sec);
         return;
+      case "give": {
+        // L'hôte ajoute des caves à un joueur (y compris à lui-même).
+        if (seat !== s.host) throw new Oops("Seul l'hôte peut ajouter des jetons.");
+        const t = Math.floor(Number(b.seat));
+        const caves = Math.floor(Number(b.caves));
+        const q = s.seats[t];
+        if (!q || q.left) throw new Oops("Ce joueur n'est pas à la table.");
+        if (!(caves >= 1 && caves <= 500)) throw new Oops("Choisis entre 1 et 500 caves.");
+        const amount = caves * START;
+        if (s.ledger?.[q.lid]) s.ledger[q.lid].buys += caves;
+        if (s.status === "playing" && !s.nextAt && q.inHand && !q.folded && q.allin) {
+          // à tapis dans la main en cours : les jetons arrivent à la main suivante
+          s.pending ??= {};
+          s.pending[t] = (s.pending[t] ?? 0) + amount;
+          log(s, `${q.name} recevra ${amount} jetons à la prochaine main (${caves} cave${caves > 1 ? "s" : ""})`);
+        } else {
+          q.stack += amount;
+          log(s, `${q.name} reçoit ${amount} jetons de l'hôte (${caves} cave${caves > 1 ? "s" : ""})`);
+          autoResume(s, sec);
+        }
+        return;
+      }
       case "blinds": {
         if (seat !== s.host) throw new Oops("Seul l'hôte peut changer les blindes.");
         const bb = Number(b.bb);
@@ -506,7 +535,9 @@ async function handle(b: Any) {
             if (alive.length === 1) winAll(s, alive[0], sec);
           }
         }
-        if (led) led.out = p.stack;
+        const owed = s.pending?.[seat] ?? 0;
+        if (s.pending) delete s.pending[seat];
+        if (led) led.out = p.stack + owed;
         if (s.status === "playing" && p.inHand) p.left = true; else s.seats[seat] = null;
         fixHost(s);
         return;
