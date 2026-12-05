@@ -119,7 +119,16 @@ function newState(maxSeats: number) {
     status: "lobby", maxSeats, sb: SB, bb: BB, startStack: START, turnMs: TURN_MS, host: 0,
     seats: Array(maxSeats).fill(null), hand: 0, dealer: -1, board: [] as string[], street: null as string | null,
     toAct: -1, currentBet: 0, minRaise: BB, turnAt: 0, nextAt: 0, results: null as Any, log: [] as string[], now: 0, seq: 0,
+    nextBlinds: null as Any, ledger: [] as Any[],
   };
+}
+// Blindes possibles (petite = moitié de la grosse).
+const BB_LEVELS = [20, 50, 100, 200, 400, 600, 1000, 2000];
+// Chaque joueur a une ligne de comptes : combien de caves il a prises, et ce qu'il avait en partant.
+function seatFor(s: Any, name: string) {
+  s.ledger ??= [];
+  s.ledger.push({ name, buys: 1, out: null });
+  return { ...newSeat(name), lid: s.ledger.length - 1 };
 }
 const newSeat = (name: string) => ({ name, stack: START, bet: 0, total: 0, folded: false, allin: false, acted: false, inHand: false, left: false, last: "", shown: null });
 
@@ -150,6 +159,11 @@ function startHand(s: Any, sec: Any) {
     if (live.length === 1) log(s, `${s.seats[live[0]].name} remporte la partie !`);
     return;
   }
+  if (s.nextBlinds) {
+    s.sb = s.nextBlinds.sb; s.bb = s.nextBlinds.bb; s.nextBlinds = null;
+    log(s, `Nouvelles blindes : ${s.sb} / ${s.bb}`);
+  }
+  s.sb ??= SB; s.bb ??= BB;
   s.status = "playing"; s.hand++;
   for (const p of s.seats) if (p) Object.assign(p, { bet: 0, total: 0, folded: false, allin: false, acted: false, last: "", shown: null, inHand: p.stack > 0 });
   s.dealer = nextIdx(s, s.dealer, (i) => s.seats[i]?.inHand);
@@ -160,9 +174,9 @@ function startHand(s: Any, sec: Any) {
   const inHand = (i: number) => s.seats[i]?.inHand;
   const sbI = live.length === 2 ? s.dealer : nextIdx(s, s.dealer, inHand);
   const bbI = nextIdx(s, sbI, inHand);
-  post(s, sbI, SB); s.seats[sbI].last = `Petite blinde ${s.seats[sbI].bet}`;
-  post(s, bbI, BB); s.seats[bbI].last = `Grosse blinde ${s.seats[bbI].bet}`;
-  s.currentBet = BB; s.minRaise = BB; s.street = "preflop";
+  post(s, sbI, s.sb); s.seats[sbI].last = `Petite blinde ${s.seats[sbI].bet}`;
+  post(s, bbI, s.bb); s.seats[bbI].last = `Grosse blinde ${s.seats[bbI].bet}`;
+  s.currentBet = s.bb; s.minRaise = s.bb; s.street = "preflop";
   log(s, `Main n° ${s.hand} : donneur ${s.seats[s.dealer].name}`);
   progress(s, sec, bbI);
 }
@@ -186,7 +200,7 @@ function progress(s: Any, sec: Any, from: number) {
   if (n !== -1) { s.toAct = n; s.turnAt = Date.now(); return; }
   // Fin du tour d'enchères
   for (const p of s.seats) if (p) { p.bet = 0; p.acted = false; }
-  s.currentBet = 0; s.minRaise = BB;
+  s.currentBet = 0; s.minRaise = s.bb ?? BB;
   const canAct = alive.filter((i: number) => !s.seats[i].allin);
   if (s.street === "river" || canAct.length < 2) {
     while (s.board.length < 5) { sec.deck.pop(); for (let k = s.board.length ? 1 : 3; k > 0; k--) s.board.push(sec.deck.pop()); }
@@ -324,7 +338,7 @@ async function handle(b: Any) {
     const maxSeats = Math.min(6, Math.max(2, Math.floor(Number(b.seats) || 6)));
     await db.from("poker_tables").delete().lt("updated_at", new Date(Date.now() - 3 * 864e5).toISOString());
     const s = newState(maxSeats);
-    s.seats[0] = newSeat(cleanName(b.name));
+    s.seats[0] = seatFor(s, cleanName(b.name));
     log(s, `${s.seats[0].name} a créé la table`);
     const token = crypto.randomUUID();
     for (let k = 0; k < 8; k++) {
@@ -348,7 +362,7 @@ async function handle(b: Any) {
     return await mutate(code, (s, sec) => {
       const i = s.seats.findIndex((p: Any) => !p);
       if (i < 0) throw new Oops("La table est complète.");
-      s.seats[i] = newSeat(name);
+      s.seats[i] = seatFor(s, name);
       sec.tokens[i] = token;
       log(s, `${name} s'assoit${s.status === "playing" ? " (jouera à la prochaine main)" : ""}`);
       return { token, seat: i };
@@ -394,11 +408,28 @@ async function handle(b: Any) {
         return;
       case "rebuy":
         if (p.stack > 0 || (s.status === "playing" && p.inHand && !s.nextAt)) throw new Oops("Recave possible seulement quand tu n'as plus de jetons.");
-        p.stack = START; log(s, `${p.name} se recave de ${START}`);
+        p.stack = START;
+        if (s.ledger?.[p.lid]) s.ledger[p.lid].buys++;
+        log(s, `${p.name} se recave de ${START}`);
         return;
+      case "blinds": {
+        if (seat !== s.host) throw new Oops("Seul l'hôte peut changer les blindes.");
+        const bb = Number(b.bb);
+        if (!BB_LEVELS.includes(bb)) throw new Oops("Niveau de blindes inconnu.");
+        const nb = { sb: bb / 2, bb };
+        if (s.status === "playing") {
+          s.nextBlinds = nb.bb === s.bb ? null : nb;
+          log(s, nb.bb === s.bb ? `Blindes maintenues à ${s.sb} / ${s.bb}` : `Blindes ${nb.sb} / ${nb.bb} à la prochaine main`);
+        } else {
+          s.sb = nb.sb; s.bb = nb.bb; s.nextBlinds = null; s.minRaise = bb;
+          log(s, `Blindes : ${s.sb} / ${s.bb}`);
+        }
+        return;
+      }
       case "leave": {
         delete sec.tokens[seat];
         log(s, `${p.name} quitte la table`);
+        const led = s.ledger?.[p.lid];
         if (s.status === "playing" && p.inHand && !p.folded && !s.nextAt) {
           if (s.toAct === seat) act(s, sec, seat, "fold");
           else {
@@ -407,6 +438,7 @@ async function handle(b: Any) {
             if (alive.length === 1) winAll(s, alive[0]);
           }
         }
+        if (led) led.out = p.stack;
         if (s.status === "playing" && p.inHand) p.left = true; else s.seats[seat] = null;
         fixHost(s);
         return;

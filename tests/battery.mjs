@@ -84,7 +84,7 @@ function refPayout(N, dealer, totals, contenders, scores) {
 // ================= TRAVAIL D'UN CŒUR =================
 async function worker({ suite, count, seed }) {
   const { engine: E, time, mem, dbStats, setConflictHook } = await import("./harness.mjs");
-  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, categories: new Array(9).fill(0) };
+  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, blindChanges: 0, ledgerChecks: 0, categories: new Array(9).fill(0) };
   const failures = [];
   const fail = (msg, ctx) => { if (failures.length < 6) failures.push({ msg, ...ctx }); return true; };
   const J = (x) => JSON.stringify(x);
@@ -147,9 +147,14 @@ async function worker({ suite, count, seed }) {
       for (let h = 0; h < 400 && !stop; h++) {
         const before = s.seats.map((p) => (p ? p.stack : 0));
         const live = before.map((x, i) => (s.seats[i] && x > 0 ? i : -1)).filter((i) => i >= 0);
+        // l'hôte change parfois les blindes : elles s'appliquent à cette main
+        let wantBB = s.bb;
+        if (rng.chance(0.08)) { wantBB = rng.pick(E.BB_LEVELS); s.nextBlinds = { sb: wantBB / 2, bb: wantBB }; stats.blindChanges++; }
         E.startHand(s, sec);
         if (live.length < 2) { if (s.status !== "finished") fail("la partie devrait être finie", ctx()); break; }
         if (s.status !== "playing") { fail("la main n'a pas démarré", ctx()); break; }
+        if (s.bb !== wantBB || s.sb !== wantBB / 2 || s.nextBlinds) fail("blindes non appliquées", { ...ctx(), sb: s.sb, bb: s.bb, wantBB });
+        const SBv = s.sb, BBv = s.bb;
         stats.hands++;
         // --- vérifications de début de main ---
         const nextLive = (from) => { for (let k = 1; k <= N; k++) { const i = (from + k) % N; if (live.includes(i)) return i; } return -1; };
@@ -158,9 +163,9 @@ async function worker({ suite, count, seed }) {
         prevDealer = s.dealer;
         const sb = live.length === 2 ? s.dealer : nextLive(s.dealer), bb = nextLive(sb);
         const totalsNow = s.seats.map((p) => (p ? p.total : 0));
-        if (s.seats[sb].total !== Math.min(10, before[sb]) && !(s.toAct === -1)) fail("petite blinde fausse", { ...ctx(), got: s.seats[sb].total });
-        if (s.seats[bb].total !== Math.min(20, before[bb]) && !(s.toAct === -1)) fail("grosse blinde fausse", { ...ctx(), got: s.seats[bb].total });
-        if (totalsNow.reduce((a, b) => a + b, 0) !== Math.min(10, before[sb]) + Math.min(20, before[bb])) fail("argent en trop au début de la main", ctx());
+        if (s.seats[sb].total !== Math.min(SBv, before[sb]) && !(s.toAct === -1)) fail("petite blinde fausse", { ...ctx(), got: s.seats[sb].total });
+        if (s.seats[bb].total !== Math.min(BBv, before[bb]) && !(s.toAct === -1)) fail("grosse blinde fausse", { ...ctx(), got: s.seats[bb].total });
+        if (totalsNow.reduce((a, b) => a + b, 0) !== Math.min(SBv, before[sb]) + Math.min(BBv, before[bb])) fail("argent en trop au début de la main", ctx());
         const holes = live.flatMap((i) => sec.hands[i] ?? []);
         if (holes.length !== live.length * 2) fail("cartes privées manquantes", ctx());
         if (new Set([...holes, ...sec.deck, ...s.board]).size !== holes.length + sec.deck.length + s.board.length) fail("carte en double au début", ctx());
@@ -237,11 +242,11 @@ async function worker({ suite, count, seed }) {
           if (!s.nextAt) {
             // la mise à suivre vaut la plus grosse mise, sauf grosse blinde incomplète (on suit alors la blinde entière)
             const mb = Math.max(...s.seats.map((q) => (q ? q.bet : 0)));
-            if (s.currentBet !== mb && !(s.street === "preflop" && s.currentBet === 20 && mb < 20)) fail("mise à suivre incohérente", { ...ctx(), cur: s.currentBet, mb });
+            if (s.currentBet !== mb && !(s.street === "preflop" && s.currentBet === s.bb && mb < s.bb)) fail("mise à suivre incohérente", { ...ctx(), cur: s.currentBet, mb });
             if (!E.needs(s, s.toAct)) fail("c'est au tour d'un joueur qui ne peut pas jouer", ctx());
             const nb = { preflop: 0, flop: 3, turn: 4, river: 5 }[s.street];
             if (nb !== s.board.length) fail("nombre de cartes au milieu faux", { ...ctx(), board: s.board.length });
-            if (s.minRaise < 20) fail("relance minimum sous la grosse blinde", ctx());
+            if (s.minRaise < s.bb) fail("relance minimum sous la grosse blinde", ctx());
           }
           // fin de tour d'enchères : tous les autres devaient avoir parlé et suivi
           const closed = s.nextAt ? contendersCount(s) > 1 : s.board.length !== preBoard;
@@ -354,6 +359,17 @@ async function worker({ suite, count, seed }) {
           if (rng.chance(0.2)) { const t = await call({ action: "tick", code }); if (getRow().state.hand !== st.hand) fail("main relancée trop tôt", ctx()); }
           time.advance(E.PAUSE_MS + 1);
           await call({ action: "tick", code });
+        } else if (roll < 0.03) {
+          // l'hôte change les blindes (un invité ne peut pas)
+          const bbNew = rng.chance(0.1) ? 30 : rng.pick(E.BB_LEVELS);
+          const host = players.find((p) => p.seat === st.host), guest = players.find((p) => p.seat !== st.host);
+          if (guest) { const y = await call({ action: "blinds", code, token: guest.token, bb: 100 }); if (!y.oops) fail("un invité a changé les blindes", ctx()); }
+          if (host) {
+            const y = await call({ action: "blinds", code, token: host.token, bb: bbNew });
+            if (bbNew === 30) { if (!y.oops) fail("niveau de blindes inventé accepté", ctx()); }
+            else if (y.oops) fail("changement de blindes refusé : " + y.oops, ctx());
+            else { stats.blindChanges++; const a2 = getRow().state; if (a2.bb !== st.bb || (bbNew !== st.bb && a2.nextBlinds?.bb !== bbNew)) fail("blindes changées en pleine main", ctx()); }
+          }
         } else if (roll < 0.05) {
           const x = await call({ action: "fold", code, token: "jeton-inconnu" }); if (!x.oops) fail("faux jeton accepté", ctx());
         } else if (roll < 0.1) {
@@ -401,6 +417,17 @@ async function worker({ suite, count, seed }) {
         const exp = holdBefore + rebuys * E.START - removedStacks(st, after);
         const got = holdings(after);
         if (got !== exp) fail("jetons créés ou perdus via le serveur", ctx({ got, exp, op: roll }));
+        // comptes : jetons sur la table + jetons emportés par ceux partis = nombre de caves × 1 000
+        {
+          const led = after.ledger || [];
+          const onTable = after.seats.reduce((t, p) => t + (p && !p.left ? p.stack + (after.status === "playing" && !after.nextAt ? p.total : 0) : 0), 0);
+          const leftWithPot = after.seats.reduce((t, p) => t + (p && p.left && after.status === "playing" && !after.nextAt ? p.total : 0), 0);
+          const outs = led.reduce((t, l) => t + (l.out ?? 0), 0);
+          const bought = led.reduce((t, l) => t + l.buys, 0) * E.START;
+          if (onTable + leftWithPot + outs !== bought) fail("comptes faux", ctx({ onTable, leftWithPot, outs, bought }));
+          after.seats.forEach((p) => { if (p && !p.left && led[p.lid]?.out != null) fail("joueur assis marqué parti dans les comptes", ctx()); });
+          stats.ledgerChecks++;
+        }
         if (after.status === "playing" && !after.nextAt && !E.needs(after, after.toAct)) fail("tour attribué à un joueur qui ne peut pas jouer", ctx());
         if (after.nextAt && after.results) {
           const paid = after.results.reduce((a, r2) => a + r2.amount, 0);
