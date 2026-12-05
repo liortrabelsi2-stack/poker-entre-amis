@@ -24,4 +24,17 @@ const ex = [
   { hole: ["8c","3d"], board: ["Ks","Qd","Jh"], opponents: 1, toCall: 0, pot: 100, canRaise: true },
 ];
 for (const x of ex) { const a = C.advise({ ...x, rand }); console.log(x.hole.join(" "), "|", x.board.join(" ") || "—", "→", a.act, `(${Math.round(a.eq*100)} %)`, a.draw, "·", a.why); }
-process.exit(bad || off ? 1 : 0);
+// la conclusion de l'explication doit toujours dire la même chose que le conseil
+let incoherent = 0;
+for (let k = 0; k < 3000; k++) {
+  const nb = [0, 3, 4, 5][Math.floor(rand() * 4)], x = draw(2 + nb), opp = 1 + Math.floor(rand() * 5);
+  const pot = 30 + Math.floor(rand() * 600), toCall = rand() < 0.3 ? 0 : 10 + Math.floor(rand() * pot);
+  const a = C.advise({ hole: x.slice(0, 2), board: x.slice(2), opponents: opp, toCall, pot, canRaise: true, stack: 2000 });
+  const steps = C.explain({ hole: x.slice(0, 2), board: x.slice(2), opponents: opp, toCall, pot, eq: a.eq, price: a.price, act: a.act });
+  const concl = steps.at(-1)[1];
+  const says = /Couche-toi|on ne joue pas|perdre des jetons/.test(concl) ? "Couche-toi" : /relance/.test(concl) ? "Relance" : /mise pour/.test(concl) ? "Mise" : /parler est gratuit/.test(concl) ? "Parole" : "Suis";
+  if (says !== a.act) { if (incoherent++ < 3) console.log("incohérent :", a.act, "≠", concl); }
+  if (steps.some(([, d]) => /undefined|NaN/.test(d))) { incoherent++; console.log("texte cassé", steps); }
+}
+console.log("explications vérifiées : 3 000,", incoherent ? incoherent + " incohérences" : "toutes cohérentes avec le conseil");
+process.exit(bad || off || incoherent ? 1 : 0);

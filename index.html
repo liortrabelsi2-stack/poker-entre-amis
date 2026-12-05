@@ -155,6 +155,12 @@ button:focus-visible{outline:2px solid var(--gold2);outline-offset:3px}
 .coach{margin:2px 0 10px;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:1px 10px;padding:7px 12px;border-radius:14px;border:1px solid;font-size:13px;line-height:1.3}
 .coach b{font-size:16px;grid-row:span 2;display:flex;align-items:center;gap:6px;white-space:nowrap}
 .coach .eq{font-weight:700}.coach .why{color:var(--mute)}
+.learnbtn{grid-column:1/-1;justify-self:start;margin-top:5px;padding:4px 10px;border-radius:999px;border:1px solid rgba(255,255,255,.18);background:rgba(0,0,0,.2);color:var(--ink);font:inherit;font-size:12.5px;font-weight:700;cursor:pointer}
+ol.learn{list-style:none;counter-reset:s;margin:0 0 10px;padding:0;display:grid;gap:8px;max-height:52vh;overflow:auto}
+ol.learn li{counter-increment:s;display:grid;grid-template-columns:26px 1fr;gap:2px 8px;padding:8px 10px;border-radius:12px;background:rgba(255,255,255,.03);font-size:14px;line-height:1.4}
+ol.learn li::before{content:counter(s);grid-row:span 2;width:24px;height:24px;border-radius:50%;display:grid;place-items:center;background:rgba(216,180,106,.15);color:var(--gold2);font-weight:800;font-size:12px}
+ol.learn b{color:var(--gold2);font-size:13px}
+.dlg .tip{font-size:13px;margin:0 0 14px;color:var(--mute)}
 .coach.go{border-color:rgba(110,220,150,.5);background:rgba(60,190,110,.12)}.coach.go b{color:#8fe3a8}
 .coach.mid{border-color:rgba(240,200,110,.5);background:rgba(230,180,80,.1)}.coach.mid b{color:#f3d58a}
 .coach.stop{border-color:rgba(255,140,120,.5);background:rgba(230,90,70,.12)}.coach.stop b{color:#ff9a8a}
@@ -396,7 +402,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 <div class="winfx hide" id="winfx" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
-<script src="coach.js?v=5"></script>
+<script src="coach.js?v=7"></script>
 <script>
 {
 const URL_SB='https://gynzaaksqkmedpapkrqa.supabase.co';
@@ -675,6 +681,7 @@ function renderDock(){
   });
   on('startBtn',()=>run('start'));
   on('recapBtn',openRecap);
+  on('learnBtn',openLearn);
   on('coachPill',()=>{store.set('poker:coach',!coachOn());renderDock()});
   on('accPill',()=>{inShekel=true;store.set('poker:shekel',true);openAccounts()});
   on('aFold',()=>{if(st.currentBet-p.bet<=0){dialog('<h3>Se coucher ?</h3><p>Personne n\'a misé : tu peux parler gratuitement.</p>',[{label:'Parler',cls:'gold',fn:()=>play('check')},{label:'Me coucher',cls:'fold',fn:()=>play('fold')}]);return}play('fold')});
@@ -728,6 +735,14 @@ function coachOn(){
   return !!p&&/^naor$/i.test(String(p.name).trim()); // activé d'office pour Naor
 }
 let coachCache={k:'',a:null};
+let lastLearn=null;
+function openLearn(){
+  if(!lastLearn)return;
+  const L=lastLearn;
+  dialog(`<h3>Comprendre le calcul</h3><p style="margin:-4px 0 10px">Conseil : <b style="color:var(--ink)">${L.icon} ${esc(L.act)}</b></p>
+    <ol class="learn">${L.steps.map(([t,d])=>`<li><b>${esc(t)}</b><span>${esc(d)}</span></li>`).join('')}</ol>
+    <p class="tip">💡 À retenir : ${esc(L.tip)}</p>`,[{label:'Compris',cls:'gold'}],'wide');
+}
 function coachHtml(p){
   if(!window.Coach||!coachOn())return '';
   if(st.status!=='playing'||st.nextAt||!p.inHand||p.folded||mine.cards.length!==2)return '';
@@ -739,7 +754,9 @@ function coachHtml(p){
   const a=coachCache.a;
   if(!a)return '';
   const icon={go:'🟢',mid:'🟡',stop:'🔴'}[a.tone];
-  return `<div class="coach ${a.tone}"><b>${icon} ${a.act}</b><span class="eq">${Math.round(a.eq*100)} % de chances${opps>1?` (contre ${opps})`:''}${a.draw?` · ${a.draw}`:''}</span><span class="why">${esc(a.why.charAt(0).toUpperCase()+a.why.slice(1))}.</span></div>`;
+  lastLearn={steps:Coach.explain({hole:mine.cards,board:st.board,opponents:opps,toCall,pot:pot(),eq:a.eq,price:a.price,act:a.act}),tip:Coach.TIPS[(st.hand||0)%Coach.TIPS.length],act:a.act,icon:{go:'🟢',mid:'🟡',stop:'🔴'}[a.tone]};
+  const learn=`<button type="button" class="learnbtn" id="learnBtn">📖 Comprendre le calcul</button>`;
+  return `<div class="coach ${a.tone}"><b>${icon} ${a.act}</b><span class="eq">${Math.round(a.eq*100)} % de chances${opps>1?` (contre ${opps})`:''}${a.draw?` · ${a.draw}`:''}</span><span class="why">${esc(a.why.charAt(0).toUpperCase()+a.why.slice(1))}.</span>${learn}</div>`;
 }
 function accPill(p){
   const l=st.ledger?.[p.lid];
