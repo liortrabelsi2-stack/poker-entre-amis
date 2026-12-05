@@ -588,7 +588,7 @@ function render(){
     const n=st.seats.filter(Boolean).length;
     center=`<div class="status">${n} joueur${n>1?'s':''} sur ${N}<br>${n<2?'En attente de tes amis…':me&&me.seat===st.host?'Lance la partie quand tout le monde est assis.':'L\'hôte va bientôt distribuer.'}</div>${blindsLine()}`;
   }else if(st.status==='finished'){
-    center=`<div class="status"><b>Partie terminée</b><br>${esc(st.log[st.log.length-1]||'')}</div>${blindsLine()}`;
+    center=`<div class="status"><b>Plus d'adversaire</b><br>${esc(st.log[st.log.length-1]||'')}<br><small>Dès qu'un joueur se recave, la partie reprend toute seule.</small></div>${blindsLine()}`;
   }else{
     if(st.hand!==lastHandSeen){shownBoard=0;lastHandSeen=st.hand}
     const b=[0,1,2,3,4].map(k=>card(st.board[k],'',k>=shownBoard&&k<st.board.length)).join('');
@@ -634,7 +634,7 @@ function renderDock(){
     const caves=st.ledger?.[p.lid]?.buys;
     low=`<button class="btn gold wide" id="rebuy">Me recaver de 1 000 jetons${caves?`<small>ce sera ta cave n° ${caves+1}</small>`:''}</button>`;
   }else if(st.status==='finished'){
-    low=`${me.seat===st.host?`<button class="btn gold wide" id="startBtn">Rejouer une partie</button>`:`<div class="wait">En attente de l'hôte…</div>`}<button class="btn line wide" id="recapBtn" style="margin-top:8px">🏆 Récap de la soirée</button>`;
+    low=`<div class="wait"><span>En attente d'une recave…</span><span style="font-size:13px">La partie reprendra toute seule.</span></div><button class="btn line wide" id="recapBtn" style="margin-top:8px">🏆 Récap de la soirée</button>`;
   }else if(myTurn){
     const toCall=st.currentBet-p.bet,max=p.bet+p.stack;
     const minTo=Math.min(max,st.currentBet+st.minRaise);

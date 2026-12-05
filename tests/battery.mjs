@@ -84,7 +84,7 @@ function refPayout(N, dealer, totals, contenders, scores) {
 // ================= TRAVAIL D'UN CŒUR =================
 async function worker({ suite, count, seed }) {
   const { engine: E, time, mem, dbStats, setConflictHook } = await import("./harness.mjs");
-  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, blindChanges: 0, ledgerChecks: 0, bluffs: 0, returns: 0, reasons: 0, categories: new Array(9).fill(0) };
+  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, blindChanges: 0, ledgerChecks: 0, bluffs: 0, returns: 0, reasons: 0, autoResumes: 0, categories: new Array(9).fill(0) };
   const failures = [];
   const fail = (msg, ctx) => { if (failures.length < 6) failures.push({ msg, ...ctx }); return true; };
   const J = (x) => JSON.stringify(x);
@@ -374,7 +374,16 @@ async function worker({ suite, count, seed }) {
         if (st.status === "finished") {
           // fin : on recave les joueurs ruinés et on relance parfois
           const broke = players.filter((p) => st.seats[p.seat] && st.seats[p.seat].stack === 0);
-          for (const p of broke) { const x = await call({ action: "rebuy", code, token: p.token }); if (!x.oops) stats.rebuys++; }
+          for (const p of broke) {
+            const x = await call({ action: "rebuy", code, token: p.token });
+            if (!x.oops) {
+              stats.rebuys++;
+              const now2 = getRow().state;
+              const withChips = now2.seats.filter((q) => q && !q.left && q.stack > 0).length;
+              if (withChips >= 2 && now2.status !== "playing") fail("la partie n'a pas repris après la recave", ctx());
+              if (now2.status === "playing") stats.autoResumes++;
+            }
+          }
           const host = players.find((p) => p.seat === st.host);
           if (!host || rng.chance(0.3)) break;
           await call({ action: "start", code, token: host.token });

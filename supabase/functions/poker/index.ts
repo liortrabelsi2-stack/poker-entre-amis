@@ -182,6 +182,14 @@ function startHand(s: Any, sec: Any) {
   progress(s, sec, bbI);
 }
 
+// Partie arrêtée faute d'adversaire : dès que 2 joueurs ont des jetons, on redistribue.
+function autoResume(s: Any, sec: Any) {
+  if (s.status !== "finished") return;
+  if (s.seats.filter((q: Any) => q && !q.left && q.stack > 0).length < 2) return;
+  log(s, "La partie reprend !");
+  startHand(s, sec);
+}
+
 function needs(s: Any, i: number) {
   const p = s.seats[i];
   return !!p && p.inHand && !p.folded && !p.allin && (!p.acted || p.bet < s.currentBet);
@@ -423,6 +431,7 @@ async function handle(b: Any) {
       }
       sec.tokens[i] = token;
       if (s.status === "playing") s.log[s.log.length - 1] += " (jouera à la prochaine main)";
+      autoResume(s, sec);
       return { token, seat: i };
     });
   }
@@ -469,6 +478,7 @@ async function handle(b: Any) {
         p.stack = START;
         if (s.ledger?.[p.lid]) s.ledger[p.lid].buys++;
         log(s, `${p.name} se recave de ${START}`);
+        autoResume(s, sec);
         return;
       case "blinds": {
         if (seat !== s.host) throw new Oops("Seul l'hôte peut changer les blindes.");
