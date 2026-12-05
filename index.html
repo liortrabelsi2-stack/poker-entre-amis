@@ -149,6 +149,15 @@ button:focus-visible{outline:2px solid var(--gold2);outline-offset:3px}
 .accpill{justify-self:start;white-space:nowrap;margin-top:6px;display:inline-flex;align-items:center;gap:8px;min-height:38px;padding:4px 14px 4px 5px;border-radius:999px;border:1px solid var(--gold);background:rgba(216,180,106,.12);color:var(--gold2);font:inherit;font-size:14px;font-weight:700;cursor:pointer}
 .accpill .cur{display:grid;place-items:center;width:28px;height:28px;border-radius:50%;background:linear-gradient(180deg,var(--gold2),var(--gold));color:#2a1906;font-size:15px}
 .accpill small{font-weight:600;font-size:13px}
+.pills{display:flex;flex-wrap:wrap;gap:6px 8px;margin-top:6px}.pills .accpill{margin-top:0}
+.coachpill{font-size:18px!important;display:inline-flex;align-items:center;justify-content:center;gap:6px;min-height:38px;min-width:42px;padding:4px 10px;border-radius:999px;border:1px solid var(--line2);background:rgba(0,0,0,.25);color:var(--mute);font:inherit;font-size:14px;font-weight:700;cursor:pointer;white-space:nowrap}
+.coachpill[aria-pressed=true]{border-color:#7fb8ff;color:#cfe4ff;background:rgba(80,150,255,.14)}
+.coach{margin:2px 0 10px;display:grid;grid-template-columns:auto 1fr;align-items:center;gap:1px 10px;padding:7px 12px;border-radius:14px;border:1px solid;font-size:13px;line-height:1.3}
+.coach b{font-size:16px;grid-row:span 2;display:flex;align-items:center;gap:6px;white-space:nowrap}
+.coach .eq{font-weight:700}.coach .why{color:var(--mute)}
+.coach.go{border-color:rgba(110,220,150,.5);background:rgba(60,190,110,.12)}.coach.go b{color:#8fe3a8}
+.coach.mid{border-color:rgba(240,200,110,.5);background:rgba(230,180,80,.1)}.coach.mid b{color:#f3d58a}
+.coach.stop{border-color:rgba(255,140,120,.5);background:rgba(230,90,70,.12)}.coach.stop b{color:#ff9a8a}
 .acts{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .acts .btn{min-height:56px;font-size:16px;padding:0 6px;flex-direction:column;gap:0;line-height:1.1}
 .acts .btn small,#rebuy small{font-size:12px;font-weight:600;opacity:.75}
@@ -297,6 +306,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 <div class="yourturn hide" id="yourturn">À toi de jouer</div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
+<script src="coach.js?v=3"></script>
 <script>
 {
 const URL_SB='https://gynzaaksqkmedpapkrqa.supabase.co';
@@ -532,7 +542,7 @@ function renderDock(){
   const holding=p.inHand&&mine.cards.length;
   const mineHtml=`<div class="mine"><div class="cards">${holding?mine.cards.map(c=>card(c,'xl')).join(''):card(null,'xl')+card(null,'xl')}</div>
     <div class="info"><div class="best">${p.inHand&&!p.folded&&mine.best?esc(mine.best):p.folded?'Tu t\'es couché':p.inHand?'…':'Tu joueras à la prochaine main'}</div>
-    <div class="sub"><span>Tapis <b class="tab">${fmt(p.stack)}</b></span>${st.status==='playing'?`<span>Main n° ${st.hand}</span>`:''}${p.bet?`<span>Misé <b class="tab">${fmt(p.bet)}</b></span>`:''}</div>${accPill(p)}</div></div>`;
+    <div class="sub"><span>Tapis <b class="tab">${fmt(p.stack)}</b></span>${st.status==='playing'?`<span>Main n° ${st.hand}</span>`:''}${p.bet?`<span>Misé <b class="tab">${fmt(p.bet)}</b></span>`:''}</div><div class="pills">${accPill(p)}${window.Coach?`<button type="button" class="coachpill" id="coachPill" aria-pressed="${coachOn()}" aria-label="Conseils du coach">🎓</button>`:''}</div></div></div>${coachHtml(p)}`;
   let low='';
   const myTurn=st.status==='playing'&&st.toAct===me.seat&&!st.nextAt;
   if(p.stack===0&&!(st.status==='playing'&&p.inHand&&!st.nextAt)){
@@ -573,6 +583,7 @@ function renderDock(){
   });
   on('startBtn',()=>run('start'));
   on('recapBtn',openRecap);
+  on('coachPill',()=>{store.set('poker:coach',!coachOn());renderDock()});
   on('accPill',()=>{inShekel=true;store.set('poker:shekel',true);openAccounts()});
   on('aFold',()=>{if(st.currentBet-p.bet<=0){dialog('<h3>Se coucher ?</h3><p>Personne n\'a misé : tu peux parler gratuitement.</p>',[{label:'Parler',cls:'gold',fn:()=>play('check')},{label:'Me coucher',cls:'fold',fn:()=>play('fold')}]);return}play('fold')});
   on('aCall',()=>play('call'));
@@ -616,6 +627,27 @@ function firePre(){
   toast(action==='fold'?'Couché automatiquement':action==='check'?'Parole automatique':'Suivi automatiquement');
   play(action);
   return true;
+}
+// ---------- coach (uniquement avec ses propres cartes) ----------
+function coachOn(){
+  const v=store.get('poker:coach');
+  if(v!==null)return !!v;
+  const p=st&&me?st.seats[me.seat]:null;
+  return !!p&&/^naor$/i.test(String(p.name).trim()); // activé d'office pour Naor
+}
+let coachCache={k:'',a:null};
+function coachHtml(p){
+  if(!window.Coach||!coachOn())return '';
+  if(st.status!=='playing'||st.nextAt||!p.inHand||p.folded||mine.cards.length!==2)return '';
+  if(p.allin)return '<div class="coach mid"><b>🎓 Tapis</b><span class="why">Tu es à tapis : plus rien à décider, croise les doigts.</span></div>';
+  const opps=st.seats.filter((q,i)=>q&&i!==me.seat&&q.inHand&&!q.folded).length;
+  const toCall=Math.min(st.currentBet-p.bet,p.stack);
+  const k=[st.hand,mine.cards.join(''),st.board.join(''),opps,toCall,pot()].join('|');
+  if(coachCache.k!==k)coachCache={k,a:Coach.advise({hole:mine.cards,board:st.board,opponents:opps,toCall,pot:pot(),canRaise:canRaise(me.seat)})};
+  const a=coachCache.a;
+  if(!a)return '';
+  const icon={go:'🟢',mid:'🟡',stop:'🔴'}[a.tone];
+  return `<div class="coach ${a.tone}"><b>${icon} ${a.act}</b><span class="eq">${Math.round(a.eq*100)} % de chances${opps>1?` (contre ${opps})`:''}${a.draw?` · ${a.draw}`:''}</span><span class="why">${esc(a.why.charAt(0).toUpperCase()+a.why.slice(1))}.</span></div>`;
 }
 function accPill(p){
   const l=st.ledger?.[p.lid];
