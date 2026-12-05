@@ -91,7 +91,7 @@ function best(cards: string[]): number[] {
 function handName(v: number[]): string {
   const one = (x: number) => RN[x][0], many = (x: number) => RN[x][1];
   const de = (w: string) => (/^[aeiou]/.test(w) ? "d'" : "de ") + w;
-  const au = (x: number) => (x === 14 ? "à l'as" : `au ${one(x)}`);
+  const au = (x: number) => (x === 14 ? "à l'as" : x === 12 ? "à la dame" : `au ${one(x)}`);
   switch (v[0]) {
     case 8: return v[1] === 14 ? "Quinte flush royale" : `Quinte flush ${au(v[1])}`;
     case 7: return `Carré ${de(many(v[1]))}`;
