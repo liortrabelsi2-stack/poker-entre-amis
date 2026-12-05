@@ -1,0 +1,12 @@
+
+== Évaluation des mains — 10.1 s ==
+mains de 7 cartes comparées à la référence : 1 999 286 ; par catégorie (carte haute → quinte flush) : 245 539 / 663 499 / 439 959 / 101 373 / 67 738 / 142 451 / 261 075 / 75 297 / 2 355
+Aucune erreur.
+
+== Parties complètes (moteur) — 31.7 s ==
+games 150 000 · hands 574 773 · actions 3 341 108 · invalidTried 435 138 · showdowns 459 475 · sidePots 232 765 · splitPots 133 205 · allins 687 411 · foldWins 115 298
+Aucune erreur.
+
+== Parties via le serveur — 23.5 s ==
+games 5 000 · hands 133 721 · timeouts 23 380 · leaves 3 666 · rebuys 48 713 · conflicts 55 188
+Aucune erreur.

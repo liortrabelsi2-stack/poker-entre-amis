@@ -118,7 +118,7 @@ function newState(maxSeats: number) {
   return {
     status: "lobby", maxSeats, sb: SB, bb: BB, startStack: START, turnMs: TURN_MS, host: 0,
     seats: Array(maxSeats).fill(null), hand: 0, dealer: -1, board: [] as string[], street: null as string | null,
-    toAct: -1, currentBet: 0, minRaise: BB, turnAt: 0, nextAt: 0, results: null as Any, log: [] as string[], now: 0,
+    toAct: -1, currentBet: 0, minRaise: BB, turnAt: 0, nextAt: 0, results: null as Any, log: [] as string[], now: 0, seq: 0,
   };
 }
 const newSeat = (name: string) => ({ name, stack: START, bet: 0, total: 0, folded: false, allin: false, acted: false, inHand: false, left: false, last: "", shown: null });
@@ -172,6 +172,13 @@ function needs(s: Any, i: number) {
   return !!p && p.inHand && !p.folded && !p.allin && (!p.acted || p.bet < s.currentBet);
 }
 
+// Relancer n'a de sens que si un autre joueur peut encore miser.
+function canRaise(s: Any, seat: number) {
+  const p = s.seats[seat];
+  if (!p || p.bet + p.stack <= s.currentBet) return false;
+  return s.seats.some((q: Any, i: number) => i !== seat && q && q.inHand && !q.folded && !q.allin);
+}
+
 function progress(s: Any, sec: Any, from: number) {
   const alive = contenders(s);
   if (alive.length === 1) return winAll(s, alive[0]);
@@ -213,25 +220,28 @@ function showdown(s: Any, sec: Any) {
   const score: Record<number, number[]> = {};
   for (const i of alive) { s.seats[i].shown = sec.hands[i]; score[i] = best([...sec.hands[i], ...s.board]); }
   const totals = s.seats.map((p: Any) => (p ? p.total : 0));
-  const levels = [...new Set(totals.filter((t: number) => t > 0))].sort((a: any, b: any) => a - b) as number[];
+  // Les pots sont découpés aux niveaux de tapis des joueurs encore en lice.
+  // L'argent des joueurs couchés va dans ces pots ; ce qu'ils ont mis au-delà
+  // du plus gros joueur en lice rejoint le dernier pot.
+  const levels = [...new Set(alive.map((i) => totals[i]))].sort((a, b) => a - b) as number[];
   const won: Record<number, number> = {};
   let prev = 0;
   // ordre de distribution des jetons impairs : à partir de la gauche du donneur
   const order = (arr: number[]) => arr.slice().sort((a, b) => ((a - s.dealer - 1 + 99 * s.seats.length) % s.seats.length) - ((b - s.dealer - 1 + 99 * s.seats.length) % s.seats.length));
-  for (const L of levels) {
+  levels.forEach((L, k) => {
+    const upper = k === levels.length - 1 ? Infinity : L;
     let amount = 0;
-    for (const t of totals) amount += Math.min(t, L) - Math.min(t, prev);
-    let elig = alive.filter((i) => totals[i] >= L);
-    if (!elig.length) elig = alive;
+    for (const t of totals) amount += Math.min(t, upper) - Math.min(t, prev);
+    const elig = alive.filter((i) => totals[i] >= L);
     prev = L;
-    if (!amount) continue;
+    if (!amount) return;
     let top = elig[0];
     for (const i of elig) if (cmp(score[i], score[top]) > 0) top = i;
     const winners = order(elig.filter((i) => cmp(score[i], score[top]) === 0));
     const share = Math.floor(amount / winners.length);
     let rest = amount - share * winners.length;
     for (const w of winners) { won[w] = (won[w] ?? 0) + share + (rest > 0 ? 1 : 0); if (rest > 0) rest--; }
-  }
+  });
   s.results = Object.entries(won).map(([k, v]) => {
     const i = Number(k);
     s.seats[i].stack += v;
@@ -255,6 +265,7 @@ function act(s: Any, sec: Any, seat: number, type: string, amount?: number) {
     const a = post(s, seat, toCall);
     p.last = p.allin ? `Tapis ${p.total}` : `Suit ${a}`; log(s, `${p.name} suit ${a}`);
   } else if (type === "raise") {
+    if (!canRaise(s, seat)) throw new Oops("Tous les autres sont à tapis : tu peux seulement suivre ou te coucher.");
     const max = p.bet + p.stack;
     let to = Math.floor(Number(amount) || 0);
     if (to > max) to = max;
@@ -270,6 +281,7 @@ function act(s: Any, sec: Any, seat: number, type: string, amount?: number) {
     log(s, `${p.name} ${p.allin ? "fait tapis" : wasBet ? "mise" : "relance à"} ${to}`);
   } else throw new Oops("Action inconnue.");
   p.acted = true;
+  s.seq = (s.seq ?? 0) + 1;
   progress(s, sec, seat);
 }
 
@@ -376,6 +388,8 @@ async function handle(b: Any) {
         startHand(s, sec);
         return;
       case "fold": case "check": case "call": case "raise":
+        // Protection contre le double appui : l'action vise un coup précis.
+        if (b.turn !== undefined && b.turn !== `${s.hand}:${s.seq ?? 0}`) throw new Oops("La table a bougé entre-temps, regarde et rejoue.");
         act(s, sec, seat, action, b.amount);
         return;
       case "rebuy":
