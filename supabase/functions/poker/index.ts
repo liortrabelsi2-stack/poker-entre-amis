@@ -9,7 +9,7 @@ const CORS = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const START = 1000, SB = 10, BB = 20, TURN_MS = 45000, PAUSE_MS = 7000;
+const START = 1000, SB = 10, BB = 20, TURN_MS = 45000, PAUSE_MS = 12000;
 
 class Oops extends Error {}
 const reply = (o: unknown, status = 200) =>
@@ -153,7 +153,7 @@ function startHand(s: Any, sec: Any) {
   s.seats = s.seats.map((p: Any) => (p && p.left ? null : p));
   fixHost(s);
   const live = s.seats.map((p: Any, i: number) => (p && p.stack > 0 ? i : -1)).filter((i: number) => i >= 0);
-  s.board = []; s.results = null; s.nextAt = 0; s.toAct = -1;
+  s.board = []; s.results = null; s.reason = null; s.nextAt = 0; s.toAct = -1;
   if (live.length < 2) {
     s.status = "finished"; s.street = null;
     for (const p of s.seats) if (p) { p.inHand = false; p.bet = 0; p.total = 0; }
@@ -254,6 +254,8 @@ function winAll(s: Any, i: number, sec?: Any) {
     }
   }
   log(s, `${s.seats[i].name} remporte ${pot} (tous les autres se sont couchés)`);
+  const street = { preflop: "avant le flop", flop: "au flop", turn: "au tournant", river: "à la rivière" }[s.street as string] ?? "";
+  s.reason = { kind: "fold", text: `Tous les autres se sont couchés ${street} : ${s.seats[i].name} gagne sans montrer ses cartes.` };
   endHand(s);
 }
 
@@ -292,6 +294,21 @@ function showdown(s: Any, sec: Any) {
   for (const i of alive) s.seats[i].last = handName(score[i]);
   track(s, sec, totals.reduce((a: number, b: number) => a + b, 0), s.results.map((r: Any) => r.seat), s.results.length ? handName(score[s.results[0].seat]) : null, alive.map((i) => [i, score[i]]));
   for (const r of s.results) log(s, `${s.seats[r.seat].name} gagne ${r.amount} avec ${r.hand.charAt(0).toLowerCase() + r.hand.slice(1)}`);
+  // Explication : qui avait quoi, du meilleur au moins bon.
+  const lc = (t: string) => t.charAt(0).toLowerCase() + t.slice(1);
+  const ranked = alive.slice().sort((a, b) => cmp(score[b], score[a]));
+  const winners = ranked.filter((i) => cmp(score[i], score[ranked[0]]) === 0);
+  const others = ranked.filter((i) => !winners.includes(i));
+  const wn = winners.map((i) => s.seats[i].name).join(" et ");
+  let text = winners.length > 1
+    ? `Égalité : ${wn} ont tous ${lc(handName(score[winners[0]]))}, le pot est partagé.`
+    : `${wn} gagne avec ${lc(handName(score[winners[0]]))}`;
+  if (others.length) {
+    const vs = others.map((i) => `${s.seats[i].name} (${lc(handName(score[i]))})`).join(", ");
+    text += winners.length > 1 ? ` Contre ${vs}.` : `, plus fort que ${vs}.`;
+  } else if (winners.length === 1) text += ".";
+  if (s.results.length > winners.length) text += " Les jetons misés au-delà de son tapis forment un pot à part, gagné par le meilleur des autres.";
+  s.reason = { kind: "showdown", text };
   endHand(s);
 }
 

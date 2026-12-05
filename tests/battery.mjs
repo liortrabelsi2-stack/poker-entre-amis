@@ -84,7 +84,7 @@ function refPayout(N, dealer, totals, contenders, scores) {
 // ================= TRAVAIL D'UN CŒUR =================
 async function worker({ suite, count, seed }) {
   const { engine: E, time, mem, dbStats, setConflictHook } = await import("./harness.mjs");
-  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, blindChanges: 0, ledgerChecks: 0, bluffs: 0, returns: 0, categories: new Array(9).fill(0) };
+  const stats = { games: 0, hands: 0, actions: 0, invalidTried: 0, showdowns: 0, sidePots: 0, splitPots: 0, allins: 0, foldWins: 0, evals: 0, timeouts: 0, leaves: 0, rebuys: 0, conflicts: 0, blindChanges: 0, ledgerChecks: 0, bluffs: 0, returns: 0, reasons: 0, categories: new Array(9).fill(0) };
   const failures = [];
   const fail = (msg, ctx) => { if (failures.length < 6) failures.push({ msg, ...ctx }); return true; };
   const J = (x) => JSON.stringify(x);
@@ -291,6 +291,18 @@ async function worker({ suite, count, seed }) {
             if (J(Object.entries(got).sort()) !== J(Object.entries(ref.pay).map(([k, v]) => [k, v]).sort())) fail("partage du pot différent de la référence", { ...ctx(), got, exp: ref.pay, totals, cont });
             if (new Set(totals.filter((t, i) => t > 0 && cont.includes(i))).size > 1) stats.sidePots++;
             if (Object.keys(ref.pay).length > 1) stats.splitPots++;
+          }
+        }
+        // --- explication du résultat ---
+        {
+          const rs = s.reason;
+          if (!rs || !rs.text) fail("pas d'explication du résultat", ctx());
+          else {
+            if (rs.kind !== (cont.length === 1 ? "fold" : "showdown")) fail("type d'explication faux", { ...ctx(), kind: rs.kind });
+            for (const r2 of s.results) if (!rs.text.includes(s.seats[r2.seat].name) && rs.kind === "fold") fail("le gagnant n'est pas nommé", ctx());
+            if (rs.kind === "showdown") for (const i of cont) if (!rs.text.includes(s.seats[i].name)) fail("un joueur de l'abattage manque dans l'explication", { ...ctx(), text: rs.text });
+            if (/undefined|null|NaN/.test(rs.text)) fail("explication mal écrite", { ...ctx(), text: rs.text });
+            stats.reasons++;
           }
         }
         // --- statistiques de la soirée, recalculées indépendamment ---

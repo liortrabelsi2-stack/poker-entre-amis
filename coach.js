@@ -99,23 +99,31 @@
     for (let i = 0; i < text.length; i++) h = Math.imul(h ^ text.charCodeAt(i), 16777619);
     return () => { h = (h + 0x6d2b79f5) | 0; let t = Math.imul(h ^ (h >>> 15), 1 | h); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
   }
-  function advise({ hole, board, opponents, toCall, pot, canRaise, rand }) {
+  function advise({ hole, board, opponents, toCall, pot, canRaise, rand, stack = Infinity }) {
     if (!hole || hole.length !== 2 || opponents < 1) return null;
     const eq = equity(hole, board, opponents, 1500, rand || seeded(hole.join("") + "|" + board.join("") + "|" + opponents));
     // seuil pour miser ou relancer : nettement au-dessus de sa part « normale » du pot
     const strong = Math.min(0.65, 1.5 / (opponents + 1));
-    const price = toCall > 0 ? toCall / (pot + toCall) : 0;
+    // Avant le flop, les autres joueurs vont souvent payer aussi : le pot final sera plus gros.
+    const pre = board.length === 0;
+    const price = toCall > 0 ? toCall / (pot + toCall + (pre ? toCall * (opponents - 1) : 0)) : 0;
+    const pair = hole[0][0] === hole[1][0];
     let act, tone, why;
     if (toCall <= 0) {
       if (eq >= strong && canRaise) { act = "Mise"; tone = "go"; why = "ta main est forte, fais payer les autres"; }
       else { act = "Parole"; tone = "mid"; why = "c'est gratuit, regarde la suite sans miser"; }
     } else if (eq >= Math.max(strong, price + 0.15) && canRaise) {
       act = "Relance"; tone = "go"; why = "ta main est forte, monte la mise";
-    } else if (eq >= price) {
+    } else if (eq >= price && (!pre || eq >= 1 / (opponents + 1))) {
       act = "Suis"; tone = "mid"; why = `il te faut au moins ${Math.round(price * 100)} % et tu en as ${Math.round(eq * 100)} %`;
+    } else if (pre && pair && toCall <= 0.1 * stack) {
+      // petite paire : on paie peu pour tenter le brelan, qui rapporte gros quand il sort
+      act = "Suis"; tone = "mid"; why = "petite paire : suis pour tenter le brelan au flop (1 fois sur 8). Sans brelan, couche-toi si on mise fort";
     } else if (eq >= 1 / (opponents + 1) && toCall <= pot) {
       // meilleure que la moyenne de la table et la mise reste raisonnable
       act = "Suis"; tone = "mid"; why = "ta main vaut mieux que la moyenne, la mise reste raisonnable";
+    } else if (eq >= price) {
+      act = "Couche-toi"; tone = "stop"; why = `main trop faible face à ${opponents} joueurs : il faudrait au moins ${Math.round(100 / (opponents + 1))} %`;
     } else {
       act = "Couche-toi"; tone = "stop"; why = `suivre coûte trop cher : il faudrait ${Math.round(price * 100)} % de chances`;
     }
