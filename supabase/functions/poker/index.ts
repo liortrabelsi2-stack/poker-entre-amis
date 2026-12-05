@@ -1,0 +1,404 @@
+// Serveur de poker Texas Hold'em entre amis (fonction Supabase "poker").
+// L'état public est dans poker_tables (lisible par tous, temps réel) ;
+// le paquet, les mains et les jetons d'accès restent dans poker_secrets.
+import { createClient } from "npm:@supabase/supabase-js@2";
+
+const db = createClient(Deno.env.get("SUPABASE_URL")!, Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!);
+const CORS = {
+  "Access-Control-Allow-Origin": "*",
+  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+  "Access-Control-Allow-Methods": "POST, OPTIONS",
+};
+const START = 1000, SB = 10, BB = 20, TURN_MS = 45000, PAUSE_MS = 7000;
+
+class Oops extends Error {}
+const reply = (o: unknown, status = 200) =>
+  new Response(JSON.stringify(o), { status, headers: { ...CORS, "Content-Type": "application/json" } });
+
+// deno-lint-ignore no-explicit-any
+type Any = any;
+
+Deno.serve(async (req) => {
+  if (req.method === "OPTIONS") return new Response("ok", { headers: CORS });
+  try {
+    const body = await req.json();
+    return reply(await handle(body));
+  } catch (e) {
+    if (e instanceof Oops) return reply({ error: e.message }, 400);
+    console.error(e);
+    return reply({ error: "Erreur du serveur, réessaie." }, 500);
+  }
+});
+
+// ---------- utilitaires ----------
+const rnd = (n: number) => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] % n; };
+const cleanName = (s: unknown) => String(s ?? "").replace(/[\u0000-\u001f<>]/g, "").trim().slice(0, 14) || "Joueur";
+const cleanCode = (s: unknown) => String(s ?? "").toUpperCase().replace(/[^A-Z]/g, "").slice(0, 6);
+function shuffle(): string[] {
+  const d: string[] = [];
+  for (const r of "23456789TJQKA") for (const s of "shdc") d.push(r + s);
+  for (let i = d.length - 1; i > 0; i--) { const j = rnd(i + 1); [d[i], d[j]] = [d[j], d[i]]; }
+  return d;
+}
+const log = (s: Any, m: string) => { s.log.push(m); if (s.log.length > 14) s.log.splice(0, s.log.length - 14); };
+function nextIdx(s: Any, from: number, pred: (i: number) => boolean) {
+  const n = s.seats.length;
+  for (let k = 1; k <= n; k++) { const i = (((from + k) % n) + n) % n; if (pred(i)) return i; }
+  return -1;
+}
+
+// ---------- évaluation des mains ----------
+const RV: Record<string, number> = { T: 10, J: 11, Q: 12, K: 13, A: 14 };
+const rv = (c: string) => RV[c[0]] ?? Number(c[0]);
+const RN: Record<number, [string, string]> = {
+  2: ["2", "2"], 3: ["3", "3"], 4: ["4", "4"], 5: ["5", "5"], 6: ["6", "6"], 7: ["7", "7"], 8: ["8", "8"],
+  9: ["9", "9"], 10: ["10", "10"], 11: ["valet", "valets"], 12: ["dame", "dames"], 13: ["roi", "rois"], 14: ["as", "as"],
+};
+function eval5(cs: string[]): number[] {
+  const r = cs.map(rv).sort((a, b) => b - a);
+  const flush = cs.every((c) => c[1] === cs[0][1]);
+  const u = [...new Set(r)];
+  let high = 0;
+  if (u.length === 5) {
+    if (u[0] - u[4] === 4) high = u[0];
+    else if (u.join() === "14,5,4,3,2") high = 5;
+  }
+  const cnt = new Map<number, number>();
+  r.forEach((x) => cnt.set(x, (cnt.get(x) ?? 0) + 1));
+  const g = [...cnt.entries()].sort((a, b) => b[1] - a[1] || b[0] - a[0]);
+  const ranks = g.map((x) => x[0]);
+  if (high && flush) return [8, high];
+  if (g[0][1] === 4) return [7, ...ranks];
+  if (g[0][1] === 3 && g[1][1] === 2) return [6, ...ranks];
+  if (flush) return [5, ...r];
+  if (high) return [4, high];
+  if (g[0][1] === 3) return [3, ...ranks];
+  if (g[0][1] === 2 && g[1][1] === 2) return [2, ...ranks];
+  if (g[0][1] === 2) return [1, ...ranks];
+  return [0, ...r];
+}
+const cmp = (a: number[], b: number[]) => { for (let i = 0; i < Math.max(a.length, b.length); i++) { const d = (a[i] ?? 0) - (b[i] ?? 0); if (d) return d; } return 0; };
+function best(cards: string[]): number[] {
+  let top: number[] = [-1];
+  const n = cards.length;
+  for (let a = 0; a < n; a++) for (let b = a + 1; b < n; b++) for (let c = b + 1; c < n; c++)
+    for (let d = c + 1; d < n; d++) for (let e = d + 1; e < n; e++) {
+      const v = eval5([cards[a], cards[b], cards[c], cards[d], cards[e]]);
+      if (cmp(v, top) > 0) top = v;
+    }
+  return top;
+}
+function handName(v: number[]): string {
+  const one = (x: number) => RN[x][0], many = (x: number) => RN[x][1];
+  const de = (w: string) => (/^[aeiou]/.test(w) ? "d'" : "de ") + w;
+  const au = (x: number) => (x === 14 ? "à l'as" : `au ${one(x)}`);
+  switch (v[0]) {
+    case 8: return v[1] === 14 ? "Quinte flush royale" : `Quinte flush ${au(v[1])}`;
+    case 7: return `Carré ${de(many(v[1]))}`;
+    case 6: return `Full aux ${many(v[1])} par les ${many(v[2])}`;
+    case 5: return `Couleur ${au(v[1])}`;
+    case 4: return `Quinte ${au(v[1])}`;
+    case 3: return `Brelan ${de(many(v[1]))}`;
+    case 2: return `Deux paires, ${many(v[1])} et ${many(v[2])}`;
+    case 1: return `Paire ${de(many(v[1]))}`;
+    default: return `Hauteur ${one(v[1])}`;
+  }
+}
+function describe(cards: string[]): string {
+  if (cards.length < 5) {
+    // Avant le flop : paire servie ou hauteur
+    const r = cards.map(rv).sort((a, b) => b - a);
+    return r.length === 2 && r[0] === r[1] ? `Paire ${(/^[aeiou]/.test(RN[r[0]][1]) ? "d'" : "de ")}${RN[r[0]][1]}` : `Hauteur ${RN[r[0]][0]}`;
+  }
+  return handName(best(cards));
+}
+
+// ---------- moteur de jeu ----------
+function newState(maxSeats: number) {
+  return {
+    status: "lobby", maxSeats, sb: SB, bb: BB, startStack: START, turnMs: TURN_MS, host: 0,
+    seats: Array(maxSeats).fill(null), hand: 0, dealer: -1, board: [] as string[], street: null as string | null,
+    toAct: -1, currentBet: 0, minRaise: BB, turnAt: 0, nextAt: 0, results: null as Any, log: [] as string[], now: 0,
+  };
+}
+const newSeat = (name: string) => ({ name, stack: START, bet: 0, total: 0, folded: false, allin: false, acted: false, inHand: false, left: false, last: "", shown: null });
+
+function post(s: Any, i: number, amt: number) {
+  const p = s.seats[i];
+  const a = Math.max(0, Math.min(amt, p.stack));
+  p.stack -= a; p.bet += a; p.total += a;
+  if (p.stack === 0 && p.inHand) p.allin = true;
+  return a;
+}
+const potTotal = (s: Any) => s.seats.reduce((t: number, p: Any) => t + (p ? p.total : 0), 0);
+const contenders = (s: Any) => s.seats.map((p: Any, i: number) => (p && p.inHand && !p.folded ? i : -1)).filter((i: number) => i >= 0);
+function fixHost(s: Any) {
+  if (!s.seats[s.host] || s.seats[s.host].left) {
+    const h = s.seats.findIndex((p: Any) => p && !p.left);
+    s.host = h < 0 ? 0 : h;
+  }
+}
+
+function startHand(s: Any, sec: Any) {
+  s.seats = s.seats.map((p: Any) => (p && p.left ? null : p));
+  fixHost(s);
+  const live = s.seats.map((p: Any, i: number) => (p && p.stack > 0 ? i : -1)).filter((i: number) => i >= 0);
+  s.board = []; s.results = null; s.nextAt = 0; s.toAct = -1;
+  if (live.length < 2) {
+    s.status = "finished"; s.street = null;
+    for (const p of s.seats) if (p) { p.inHand = false; p.bet = 0; p.total = 0; }
+    if (live.length === 1) log(s, `${s.seats[live[0]].name} remporte la partie !`);
+    return;
+  }
+  s.status = "playing"; s.hand++;
+  for (const p of s.seats) if (p) Object.assign(p, { bet: 0, total: 0, folded: false, allin: false, acted: false, last: "", shown: null, inHand: p.stack > 0 });
+  s.dealer = nextIdx(s, s.dealer, (i) => s.seats[i]?.inHand);
+  const deck = shuffle();
+  sec.hands = {};
+  for (const i of live) sec.hands[i] = [deck.pop(), deck.pop()];
+  sec.deck = deck;
+  const inHand = (i: number) => s.seats[i]?.inHand;
+  const sbI = live.length === 2 ? s.dealer : nextIdx(s, s.dealer, inHand);
+  const bbI = nextIdx(s, sbI, inHand);
+  post(s, sbI, SB); s.seats[sbI].last = `Petite blinde ${s.seats[sbI].bet}`;
+  post(s, bbI, BB); s.seats[bbI].last = `Grosse blinde ${s.seats[bbI].bet}`;
+  s.currentBet = BB; s.minRaise = BB; s.street = "preflop";
+  log(s, `Main n° ${s.hand} : donneur ${s.seats[s.dealer].name}`);
+  progress(s, sec, bbI);
+}
+
+function needs(s: Any, i: number) {
+  const p = s.seats[i];
+  return !!p && p.inHand && !p.folded && !p.allin && (!p.acted || p.bet < s.currentBet);
+}
+
+function progress(s: Any, sec: Any, from: number) {
+  const alive = contenders(s);
+  if (alive.length === 1) return winAll(s, alive[0]);
+  const n = nextIdx(s, from, (i) => needs(s, i));
+  if (n !== -1) { s.toAct = n; s.turnAt = Date.now(); return; }
+  // Fin du tour d'enchères
+  for (const p of s.seats) if (p) { p.bet = 0; p.acted = false; }
+  s.currentBet = 0; s.minRaise = BB;
+  const canAct = alive.filter((i: number) => !s.seats[i].allin);
+  if (s.street === "river" || canAct.length < 2) {
+    while (s.board.length < 5) { sec.deck.pop(); for (let k = s.board.length ? 1 : 3; k > 0; k--) s.board.push(sec.deck.pop()); }
+    return showdown(s, sec);
+  }
+  sec.deck.pop(); // carte brûlée
+  if (s.street === "preflop") { s.board.push(sec.deck.pop(), sec.deck.pop(), sec.deck.pop()); s.street = "flop"; }
+  else if (s.street === "flop") { s.board.push(sec.deck.pop()); s.street = "turn"; }
+  else { s.board.push(sec.deck.pop()); s.street = "river"; }
+  for (const p of s.seats) if (p && !p.folded && !p.allin) p.last = "";
+  s.toAct = nextIdx(s, s.dealer, (i) => needs(s, i));
+  s.turnAt = Date.now();
+}
+
+function endHand(s: Any) {
+  s.toAct = -1; s.street = "end"; s.currentBet = 0;
+  s.nextAt = Date.now() + PAUSE_MS;
+  for (const p of s.seats) if (p) p.bet = 0;
+}
+
+function winAll(s: Any, i: number) {
+  const pot = potTotal(s);
+  s.seats[i].stack += pot;
+  s.results = [{ seat: i, amount: pot, hand: null }];
+  log(s, `${s.seats[i].name} remporte ${pot} (tous les autres se sont couchés)`);
+  endHand(s);
+}
+
+function showdown(s: Any, sec: Any) {
+  const alive: number[] = contenders(s);
+  const score: Record<number, number[]> = {};
+  for (const i of alive) { s.seats[i].shown = sec.hands[i]; score[i] = best([...sec.hands[i], ...s.board]); }
+  const totals = s.seats.map((p: Any) => (p ? p.total : 0));
+  const levels = [...new Set(totals.filter((t: number) => t > 0))].sort((a: any, b: any) => a - b) as number[];
+  const won: Record<number, number> = {};
+  let prev = 0;
+  // ordre de distribution des jetons impairs : à partir de la gauche du donneur
+  const order = (arr: number[]) => arr.slice().sort((a, b) => ((a - s.dealer - 1 + 99 * s.seats.length) % s.seats.length) - ((b - s.dealer - 1 + 99 * s.seats.length) % s.seats.length));
+  for (const L of levels) {
+    let amount = 0;
+    for (const t of totals) amount += Math.min(t, L) - Math.min(t, prev);
+    let elig = alive.filter((i) => totals[i] >= L);
+    if (!elig.length) elig = alive;
+    prev = L;
+    if (!amount) continue;
+    let top = elig[0];
+    for (const i of elig) if (cmp(score[i], score[top]) > 0) top = i;
+    const winners = order(elig.filter((i) => cmp(score[i], score[top]) === 0));
+    const share = Math.floor(amount / winners.length);
+    let rest = amount - share * winners.length;
+    for (const w of winners) { won[w] = (won[w] ?? 0) + share + (rest > 0 ? 1 : 0); if (rest > 0) rest--; }
+  }
+  s.results = Object.entries(won).map(([k, v]) => {
+    const i = Number(k);
+    s.seats[i].stack += v;
+    return { seat: i, amount: v, hand: handName(score[i]) };
+  });
+  for (const i of alive) s.seats[i].last = handName(score[i]);
+  for (const r of s.results) log(s, `${s.seats[r.seat].name} gagne ${r.amount} avec ${r.hand.charAt(0).toLowerCase() + r.hand.slice(1)}`);
+  endHand(s);
+}
+
+function act(s: Any, sec: Any, seat: number, type: string, amount?: number) {
+  if (s.status !== "playing" || s.toAct !== seat || s.nextAt) throw new Oops("Ce n'est pas ton tour.");
+  const p = s.seats[seat];
+  const toCall = s.currentBet - p.bet;
+  if (type === "call" && toCall <= 0) type = "check";
+  if (type === "fold") { p.folded = true; p.last = "Couché"; log(s, `${p.name} se couche`); }
+  else if (type === "check") {
+    if (toCall > 0) throw new Oops(`Il faut suivre ${toCall} ou se coucher.`);
+    p.last = "Parole"; log(s, `${p.name} parle`);
+  } else if (type === "call") {
+    const a = post(s, seat, toCall);
+    p.last = p.allin ? `Tapis ${p.total}` : `Suit ${a}`; log(s, `${p.name} suit ${a}`);
+  } else if (type === "raise") {
+    const max = p.bet + p.stack;
+    let to = Math.floor(Number(amount) || 0);
+    if (to > max) to = max;
+    if (to <= s.currentBet) throw new Oops("La relance doit dépasser la mise actuelle.");
+    const inc = to - s.currentBet;
+    if (inc < s.minRaise && to < max) throw new Oops(`Relance minimum : ${s.currentBet + s.minRaise}.`);
+    const wasBet = s.currentBet === 0;
+    post(s, seat, to - p.bet);
+    if (inc >= s.minRaise) s.minRaise = inc;
+    s.currentBet = to;
+    for (const q of s.seats) if (q && q !== p) q.acted = false;
+    p.last = p.allin ? `Tapis ${to}` : `${wasBet ? "Mise" : "Relance à"} ${to}`;
+    log(s, `${p.name} ${p.allin ? "fait tapis" : wasBet ? "mise" : "relance à"} ${to}`);
+  } else throw new Oops("Action inconnue.");
+  p.acted = true;
+  progress(s, sec, seat);
+}
+
+// ---------- accès à la base ----------
+async function load(code: string) {
+  for (let k = 0; k < 4; k++) {
+    const [{ data: t }, { data: x }] = await Promise.all([
+      db.from("poker_tables").select("state,version").eq("code", code).maybeSingle(),
+      db.from("poker_secrets").select("secret").eq("code", code).maybeSingle(),
+    ]);
+    if (!t || !x) throw new Oops("Table introuvable. Vérifie le code.");
+    if (x.secret.v === t.version) return { s: t.state, sec: x.secret, v: t.version };
+    await new Promise((r) => setTimeout(r, 120));
+  }
+  throw new Oops("La table est occupée, réessaie.");
+}
+async function mutate(code: string, fn: (s: Any, sec: Any) => Any) {
+  for (let k = 0; k < 6; k++) {
+    const { s, sec, v } = await load(code);
+    const out = fn(s, sec);
+    if (out && out.skip) return { ...out, state: s, version: v };
+    s.now = Date.now(); sec.v = v + 1;
+    const { data, error } = await db.rpc("poker_save", { p_code: code, p_version: v, p_state: s, p_secret: sec });
+    if (error) throw error;
+    if (data) return { ...(out ?? {}), state: s, version: v + 1 };
+    await new Promise((r) => setTimeout(r, 60 + rnd(140)));
+  }
+  throw new Oops("Trop de monde en même temps, réessaie.");
+}
+function seatOf(sec: Any, token: unknown) {
+  const i = Object.entries(sec.tokens ?? {}).find(([, t]) => t === token)?.[0];
+  if (i === undefined) throw new Oops("Tu n'es pas assis à cette table.");
+  return Number(i);
+}
+
+// ---------- actions ----------
+async function handle(b: Any) {
+  const action = String(b.action ?? "");
+  if (action === "create") {
+    const maxSeats = Math.min(6, Math.max(2, Math.floor(Number(b.seats) || 6)));
+    await db.from("poker_tables").delete().lt("updated_at", new Date(Date.now() - 3 * 864e5).toISOString());
+    const s = newState(maxSeats);
+    s.seats[0] = newSeat(cleanName(b.name));
+    log(s, `${s.seats[0].name} a créé la table`);
+    const token = crypto.randomUUID();
+    for (let k = 0; k < 8; k++) {
+      const code = Array.from({ length: 4 }, () => "ABCDEFGHJKLMNPQRSTUVWXYZ"[rnd(24)]).join("");
+      s.now = Date.now();
+      const { error } = await db.from("poker_tables").insert({ code, state: s, version: 0 });
+      if (error) continue;
+      const { error: e2 } = await db.from("poker_secrets").insert({ code, secret: { v: 0, tokens: { 0: token }, hands: {}, deck: [] } });
+      if (e2) throw e2;
+      return { code, token, seat: 0, state: s, version: 0 };
+    }
+    throw new Oops("Impossible de créer la table, réessaie.");
+  }
+
+  const code = cleanCode(b.code);
+  if (!code) throw new Oops("Code de table manquant.");
+
+  if (action === "join") {
+    const token = crypto.randomUUID();
+    const name = cleanName(b.name);
+    return await mutate(code, (s, sec) => {
+      const i = s.seats.findIndex((p: Any) => !p);
+      if (i < 0) throw new Oops("La table est complète.");
+      s.seats[i] = newSeat(name);
+      sec.tokens[i] = token;
+      log(s, `${name} s'assoit${s.status === "playing" ? " (jouera à la prochaine main)" : ""}`);
+      return { token, seat: i };
+    });
+  }
+
+  if (action === "me") {
+    const { s, sec, v } = await load(code);
+    const seat = seatOf(sec, b.token);
+    const cards: string[] = s.seats[seat]?.inHand ? sec.hands[seat] ?? [] : [];
+    return { seat, cards, best: cards.length ? describe([...cards, ...s.board]) : "", state: s, version: v };
+  }
+
+  if (action === "tick") {
+    return await mutate(code, (s, sec) => {
+      const now = Date.now();
+      if (s.status === "playing" && s.nextAt && now >= s.nextAt) { startHand(s, sec); return; }
+      if (s.status === "playing" && s.toAct >= 0 && !s.nextAt && now - s.turnAt > TURN_MS) {
+        const i = s.toAct, p = s.seats[i];
+        act(s, sec, i, s.currentBet - p.bet > 0 ? "fold" : "check");
+        p.last += " (temps écoulé)";
+        return;
+      }
+      return { skip: true };
+    });
+  }
+
+  return await mutate(code, (s, sec) => {
+    const seat = seatOf(sec, b.token);
+    const p = s.seats[seat];
+    if (!p) throw new Oops("Tu n'es plus assis à cette table.");
+    switch (action) {
+      case "start":
+        if (seat !== s.host) throw new Oops("Seul l'hôte peut lancer la partie.");
+        if (s.status === "playing") throw new Oops("La partie est déjà lancée.");
+        if (s.seats.filter((q: Any) => q && !q.left && q.stack > 0).length < 2) throw new Oops("Il faut au moins 2 joueurs avec des jetons.");
+        startHand(s, sec);
+        return;
+      case "fold": case "check": case "call": case "raise":
+        act(s, sec, seat, action, b.amount);
+        return;
+      case "rebuy":
+        if (p.stack > 0 || (s.status === "playing" && p.inHand && !s.nextAt)) throw new Oops("Recave possible seulement quand tu n'as plus de jetons.");
+        p.stack = START; log(s, `${p.name} se recave de ${START}`);
+        return;
+      case "leave": {
+        delete sec.tokens[seat];
+        log(s, `${p.name} quitte la table`);
+        if (s.status === "playing" && p.inHand && !p.folded && !s.nextAt) {
+          if (s.toAct === seat) act(s, sec, seat, "fold");
+          else {
+            p.folded = true; p.last = "Couché";
+            const alive = contenders(s);
+            if (alive.length === 1) winAll(s, alive[0]);
+          }
+        }
+        if (s.status === "playing" && p.inHand) p.left = true; else s.seats[seat] = null;
+        fixHost(s);
+        return;
+      }
+      default:
+        throw new Oops("Action inconnue.");
+    }
+  });
+}
