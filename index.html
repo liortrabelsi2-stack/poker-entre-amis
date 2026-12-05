@@ -290,6 +290,44 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
  .pot{font-size:13px}
  .empty{font-size:10.5px;padding:4px 8px}
 }
+/* ---------- effet de victoire ---------- */
+.winfx{position:fixed;inset:0;z-index:30;display:grid;place-items:center;pointer-events:none;background:radial-gradient(ellipse at 50% 45%,rgba(216,180,106,.22),rgba(2,8,5,.78) 70%);animation:wfIn .25s ease-out both}
+.winfx.out{animation:wfOut .45s ease-in both}
+.winfx .box{position:relative;text-align:center;padding:22px 22px 18px;width:min(88vw,440px);border-radius:24px;background:linear-gradient(180deg,rgba(28,22,10,.96),rgba(10,20,14,.96));border:1px solid var(--gold);box-shadow:0 0 0 6px rgba(216,180,106,.12),0 0 60px rgba(216,180,106,.45),0 30px 80px rgba(0,0,0,.6);animation:wfPop .55s cubic-bezier(.2,1.4,.4,1) both}
+.winfx .trophy{font-size:44px;line-height:1;animation:wfBounce 1s ease-in-out .3s infinite alternate}
+.winfx .who{font-family:"Bodoni Moda",serif;font-size:30px;line-height:1.1;margin:8px 0 2px;color:var(--gold2);text-shadow:0 0 24px rgba(243,223,170,.6)}
+.winfx .amt{font-size:22px;font-weight:800;color:var(--ink);font-variant-numeric:tabular-nums}
+.winfx .rs{margin-top:10px;font-size:14px;line-height:1.4;color:var(--ink)}
+.winfx .rs .tag{display:inline-block;margin:0 6px 4px 0;padding:1px 8px;border-radius:999px;font-size:11px;font-weight:800;letter-spacing:.08em;text-transform:uppercase}
+.winfx .tag.fold{background:rgba(255,154,138,.18);color:#ffb4a6}.winfx .tag.showdown{background:rgba(143,227,168,.18);color:#a8f0bd}
+.winfx .me{display:inline-block;margin-top:8px;padding:3px 12px;border-radius:999px;background:linear-gradient(180deg,var(--gold2),var(--gold));color:#2a1906;font-weight:800;font-size:13px}
+.winfx .p{position:absolute;left:50%;top:50%;width:12px;height:12px;border-radius:50%;background:radial-gradient(circle at 35% 35%,#fff6d8,var(--gold) 55%,#8a6a2c);box-shadow:0 0 8px rgba(243,223,170,.8);animation:wfFly 1.6s cubic-bezier(.15,.7,.3,1) both}
+@keyframes wfIn{from{opacity:0}to{opacity:1}}
+@keyframes wfOut{to{opacity:0}}
+@keyframes wfPop{0%{transform:scale(.6);opacity:0}100%{transform:scale(1);opacity:1}}
+@keyframes wfBounce{to{transform:translateY(-6px) rotate(-6deg)}}
+@keyframes wfFly{0%{transform:translate(-50%,-50%) scale(.4);opacity:1}100%{transform:translate(calc(-50% + var(--dx)),calc(-50% + var(--dy))) scale(1);opacity:0}}
+.seat.won .av{animation:wonGlow 1s ease-in-out 3 alternate}
+@keyframes wonGlow{to{box-shadow:0 0 0 5px rgba(243,223,170,.35),0 0 34px rgba(243,223,170,.8)}}
+.pot .pb{display:none}
+/* iPhone : plus clair et plus aéré */
+@media (max-width:560px){
+ .felt{--mx:30px;--my:46px}
+ .center .blinds{display:none}
+ .pot .pb{display:inline;color:var(--dim)}
+ .mine .info{grid-template-columns:minmax(0,1fr) auto;align-items:center;column-gap:8px}
+ .mine .best{grid-column:1/-1}
+ .mine .sub .hn{display:none}
+ .pills{margin:0}
+ .accpill .lbl{display:none}
+ .accpill{padding:2px 10px 2px 3px}
+ .coach{grid-template-columns:auto minmax(0,1fr);row-gap:1px}
+ .coach b{grid-row:auto;font-size:14px}
+ .coach .eq{font-size:12.5px}
+ .coach .why{grid-column:1/-1;font-size:11.5px}
+ .dock{gap:7px}
+ .winfx .who{font-size:26px}
+}
 @media (prefers-reduced-motion:reduce){*{animation:none!important;transition:none!important}}
 </style>
 </head>
@@ -349,6 +387,7 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 <div class="mask hide" id="mask"><div class="dlg" role="dialog" aria-modal="true"><div id="dlgBody"></div><div class="row" id="dlgBtns"></div></div></div>
 <div class="toast hide" id="toast" role="status"></div>
 <div class="yourturn hide" id="yourturn">À toi de jouer</div>
+<div class="winfx hide" id="winfx" aria-live="polite"></div>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js"></script>
 <script src="coach.js?v=5"></script>
@@ -405,6 +444,7 @@ function apply(s,v){
     if(s.board.length>prev.board.length||s.hand!==prev.hand)sfx('card');
     else if(s.seq!==prev.seq)sfx('chip');
     if(s.results&&!prev.results&&me&&s.results.some(r=>r.seat===me.seat))sfx('win');
+    if(s.results&&s.nextAt&&!(prev.results&&prev.hand===s.hand))winFx(s);
   }
   render();
   refreshMine();
@@ -553,7 +593,7 @@ function render(){
     if(st.hand!==lastHandSeen){shownBoard=0;lastHandSeen=st.hand}
     const b=[0,1,2,3,4].map(k=>card(st.board[k],'',k>=shownBoard&&k<st.board.length)).join('');
     shownBoard=st.board.length;
-    center=`<div class="board">${b}</div><div class="pot tab"><span class="chip"></span>${fmt(pot())} <small>au pot</small></div>${blindsLine()}`;
+    center=`<div class="board">${b}</div><div class="pot tab"><span class="chip"></span>${fmt(pot())} <small>au pot</small><small class="pb">· ${fmt(st.sb??10)}/${fmt(st.bb??20)}</small></div>${blindsLine()}`;
   }
   $('felt').innerHTML=h+`<div class="center">${center}</div>`;
   renderDock();
@@ -587,7 +627,7 @@ function renderDock(){
   const holding=p.inHand&&mine.cards.length;
   const mineHtml=`<div class="mine"><div class="cards">${holding?mine.cards.map(c=>card(c,'xl')).join(''):card(null,'xl')+card(null,'xl')}</div>
     <div class="info"><div class="best">${p.inHand&&!p.folded&&mine.best?esc(mine.best):p.folded?'Tu t\'es couché':p.inHand?'…':'Tu joueras à la prochaine main'}</div>
-    <div class="sub"><span>Tapis <b class="tab">${fmt(p.stack)}</b></span>${st.status==='playing'?`<span>Main n° ${st.hand}</span>`:''}${p.bet?`<span>Misé <b class="tab">${fmt(p.bet)}</b></span>`:''}</div><div class="pills">${accPill(p)}${window.Coach?`<button type="button" class="coachpill" id="coachPill" aria-pressed="${coachOn()}" aria-label="Conseils du coach">🎓</button>`:''}</div></div></div>${coachHtml(p)}`;
+    <div class="sub"><span>Tapis <b class="tab">${fmt(p.stack)}</b></span>${st.status==='playing'?`<span class="hn">Main n° ${st.hand}</span>`:''}${p.bet?`<span>Misé <b class="tab">${fmt(p.bet)}</b></span>`:''}</div><div class="pills">${accPill(p)}${window.Coach?`<button type="button" class="coachpill" id="coachPill" aria-pressed="${coachOn()}" aria-label="Conseils du coach">🎓</button>`:''}</div></div></div>${coachHtml(p)}`;
   let low='';
   const myTurn=st.status==='playing'&&st.toAct===me.seat&&!st.nextAt;
   if(p.stack===0&&!(st.status==='playing'&&p.inHand&&!st.nextAt)){
@@ -700,7 +740,25 @@ function accPill(p){
   if(!l)return '';
   const net=p.stack+(st.status==='playing'&&!st.nextAt?p.total:0)-l.buys*1000;
   const col=net>0?'#8fe3a8':net<0?'#ff9a8a':'inherit';
-  return `<button type="button" class="accpill" id="accPill"><span class="cur">₪</span>Comptes <small class="tab" style="color:${col}">${signed(net,nis)}</small></button>`;
+  return `<button type="button" class="accpill" id="accPill"><span class="cur">₪</span><span class="lbl">Comptes </span><small class="tab" style="color:${col}">${signed(net,nis)}</small></button>`;
+}
+// ---------- effet de victoire (2 secondes) ----------
+let fxKey='';
+function winFx(s){
+  const key=s.hand+':'+s.nextAt;
+  if(fxKey===key)return;fxKey=key;
+  const res=s.results||[];if(!res.length)return;
+  const names=res.map(r=>s.seats[r.seat]?.name||'?');
+  const total=res.reduce((t,r)=>t+r.amount,0);
+  const iWon=me&&res.some(r=>r.seat===me.seat);
+  const parts=Array.from({length:18},(_,i)=>{const a=i/18*Math.PI*2,d=120+Math.random()*90;return `<span class="p" style="--dx:${Math.round(Math.cos(a)*d)}px;--dy:${Math.round(Math.sin(a)*d)}px;animation-delay:${(Math.random()*.25).toFixed(2)}s"></span>`}).join('');
+  const why=s.reason?`<div class="rs"><span class="tag ${s.reason.kind}">${s.reason.kind==='fold'?'Couchés':'Abattage'}</span><br>${esc(s.reason.text)}</div>`:'';
+  const el=$('winfx');
+  el.innerHTML=`<div class="box">${parts}<div class="trophy">🏆</div><div class="who">${esc(names.length>2?names.slice(0,-1).join(', ')+' et '+names.at(-1):names.join(' et '))}</div><div class="amt">+${fmt(total)} jetons</div>${why}${iWon?'<div class="me">Bravo, c\'est toi !</div>':''}</div>`;
+  el.classList.remove('hide','out');
+  clearTimeout(el._t1);clearTimeout(el._t2);
+  el._t1=setTimeout(()=>el.classList.add('out'),2200);
+  el._t2=setTimeout(()=>el.classList.add('hide'),2650);
 }
 function blindsLine(){
   const sb=st.sb??10,bb=st.bb??20;
