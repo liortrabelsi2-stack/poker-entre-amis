@@ -165,6 +165,12 @@ input[type=range]::-moz-range-thumb{width:28px;height:28px;border-radius:50%;bac
 .wait b{color:var(--ink)}
 .wait .res{color:var(--ink);font-size:16px}
 .wait .res b{color:var(--gold2)}
+.pre{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin-top:10px}
+.pre button{min-height:46px;border-radius:14px;border:1px dashed rgba(246,241,228,.28);background:rgba(0,0,0,.25);color:var(--mute);font:inherit;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;gap:7px;padding:4px 8px;line-height:1.15;transition:all .15s}
+.pre button::before{content:"";width:14px;height:14px;border-radius:4px;border:1.5px solid currentColor;flex:none}
+.pre button[aria-pressed=true]{border-style:solid;border-color:var(--gold);color:var(--gold2);background:rgba(216,180,106,.12)}
+.pre button[aria-pressed=true]::before{background:var(--gold) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M3.5 8.5l3 3 6-7' fill='none' stroke='%232a1906' stroke-width='2.2'/%3E%3C/svg%3E") center/12px no-repeat;border-color:var(--gold)}
+.pre small{display:block;font-weight:500;opacity:.8}
 .lobby{display:grid;gap:12px}
 .lobby .who{display:flex;flex-wrap:wrap;gap:6px;justify-content:center}
 .lobby .who span{font-size:13px;border:1px solid var(--line2);border-radius:999px;padding:4px 10px;color:var(--mute)}
@@ -281,7 +287,7 @@ const $=id=>document.getElementById(id);
 const esc=v=>String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
 const store={get(k){try{return JSON.parse(localStorage.getItem(k)||'null')}catch(e){return null}},set(k,v){try{localStorage.setItem(k,JSON.stringify(v))}catch(e){}}};
 
-let code='',me=null,st=null,ver=-1,mine={hand:-1,board:-1,cards:[],best:''},offset=0,raiseOpen=false,raiseVal=0,busy=false,lastTick=0,poll=null,loopId=null,chan=null,lastTurnKey='',shownBoard=0,lastHandSeen=-1,seatsWanted=6;
+let code='',me=null,st=null,ver=-1,mine={hand:-1,board:-1,cards:[],best:''},offset=0,raiseOpen=false,raiseVal=0,busy=false,lastTick=0,poll=null,loopId=null,chan=null,lastTurnKey='',pre=null,shownBoard=0,lastHandSeen=-1,seatsWanted=6;
 let sound=store.get('poker:sound')!==false;
 
 // ---------- son (synthétisé, aucun fichier) ----------
@@ -481,7 +487,9 @@ function render(){
   updateTimers();
   const key=st.hand+':'+(st.seq??0);
   if(me&&st.toAct===me.seat&&!st.nextAt&&st.status==='playing'&&key!==lastTurnKey){
-    lastTurnKey=key;sfx('turn');
+    lastTurnKey=key;
+    if(firePre())return;
+    sfx('turn');
     try{navigator.vibrate&&navigator.vibrate([60,40,60])}catch(e){}
     const y=$('yourturn');y.classList.remove('hide');clearTimeout(y._t);y._t=setTimeout(()=>y.classList.add('hide'),1800);
   }
@@ -535,11 +543,16 @@ function renderDock(){
   }else if(st.status==='playing'){
     const w=st.seats[st.toAct];
     const res=(st.results||[]).map(r=>`<div class="res"><b>${esc(st.seats[r.seat]?.name)}</b> gagne <b class="tab">${fmt(r.amount)}</b>${r.hand?' avec '+esc(r.hand.charAt(0).toLowerCase()+r.hand.slice(1)):''}</div>`).join('');
-    low=`<div class="wait">${st.nextAt?`${res}<span>Prochaine main dans <b id="nx" class="tab">…</b></span>`:w?`<span>Au tour de <b>${esc(w.name)}</b> · <span id="tl" class="tab"></span></span>`:''}</div>`;
+    low=`<div class="wait">${st.nextAt?`${res}<span>Prochaine main dans <b id="nx" class="tab">…</b></span>`:w?`<span>Au tour de <b>${esc(w.name)}</b> · <span id="tl" class="tab"></span></span>`:''}</div>${preHtml(p)}`;
   }
   d.innerHTML=mineHtml+low;
   const on=(id,f)=>{const e=$(id);if(e)e.onclick=f};
   on('rebuy',()=>run('rebuy'));
+  d.querySelectorAll('.pre [data-pre]').forEach(b=>b.onclick=()=>{
+    const k=b.dataset.pre;
+    pre=pre&&pre.kind===k?null:{kind:k,hand:st.hand,street:st.street,cb:st.currentBet};
+    renderDock();
+  });
   on('startBtn',()=>run('start'));
   on('aFold',()=>{if(st.currentBet-p.bet<=0){dialog('<h3>Se coucher ?</h3><p>Personne n\'a misé : tu peux parler gratuitement.</p>',[{label:'Parler',cls:'gold',fn:()=>play('check')},{label:'Me coucher',cls:'fold',fn:()=>play('fold')}]);return}play('fold')});
   on('aCall',()=>play('call'));
@@ -554,6 +567,35 @@ function renderDock(){
     rng.oninput=()=>set(rng.value);
     d.querySelectorAll('[data-v]').forEach(b=>b.onclick=()=>set(b.dataset.v));
   }
+}
+// ---------- actions à l'avance ----------
+// Le joueur coche ce qu'il fera ; quand son tour arrive, la page joue pour lui.
+function preValid(p){
+  if(!pre)return false;
+  const toCall=st.currentBet-p.bet;
+  const stale=pre.hand!==st.hand||pre.street!==st.street||st.status!=='playing'||!p.inHand||p.folded||p.allin
+    ||(pre.kind==='check'&&toCall>0)||(pre.kind==='call'&&st.currentBet!==pre.cb);
+  if(stale)pre=null;
+  return !!pre;
+}
+function preHtml(p){
+  if(st.nextAt||!p.inHand||p.folded||p.allin||st.toAct===me.seat){pre=null;return ''}
+  preValid(p);
+  const toCall=st.currentBet-p.bet;
+  const opts=toCall>0
+    ?[['checkfold','Me coucher',''],['call',toCall>=p.stack?'Tapis':'Suivre',fmt(Math.min(toCall,p.stack))],['callany','Suivre tout','même relancé']]
+    :[['checkfold','Parole ou','me coucher'],['check','Parole',''],['callany','Suivre tout','même relancé']];
+  return `<div class="pre">${opts.map(([k,l,sub])=>`<button type="button" data-pre="${k}" aria-pressed="${pre?.kind===k}"><span>${l}${sub?`<small class="tab">${sub}</small>`:''}</span></button>`).join('')}</div>`;
+}
+function firePre(){
+  const p=st.seats[me.seat];
+  if(!p||!preValid(p))return false;
+  const toCall=st.currentBet-p.bet,k=pre.kind;
+  pre=null;
+  const action=k==='checkfold'?(toCall>0?'fold':'check'):k==='check'?'check':(toCall>0?'call':'check');
+  toast(action==='fold'?'Couché automatiquement':action==='check'?'Parole automatique':'Suivi automatiquement');
+  play(action);
+  return true;
 }
 function blindsLine(){
   const sb=st.sb??10,bb=st.bb??20;
