@@ -9,7 +9,7 @@ const CORS = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
   "Access-Control-Allow-Methods": "POST, OPTIONS",
 };
-const START = 1000, SB = 10, BB = 20, TURN_MS = 45000, PAUSE_MS = 12000;
+const START = 1000, SB = 10, BB = 20, TURN_MS = 10000, PAUSE_MS = 12000;
 
 class Oops extends Error {}
 const reply = (o: unknown, status = 200) =>
@@ -157,6 +157,7 @@ function startHand(s: Any, sec: Any) {
     else if (q?.left && s.ledger?.[q.lid]) s.ledger[q.lid].out = (s.ledger[q.lid].out ?? 0) + (v as number);
   }
   s.pending = {};
+  s.turnMs = TURN_MS; // le délai par coup suit toujours la valeur du serveur
   s.seats = s.seats.map((p: Any) => (p && p.left ? null : p));
   fixHost(s);
   const live = s.seats.map((p: Any, i: number) => (p && p.stack > 0 ? i : -1)).filter((i: number) => i >= 0);
